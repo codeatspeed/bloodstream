@@ -1,0 +1,110 @@
+namespace bloodstream
+
+/// Conversion options shared by the library, CLI, and WASM entry points.
+pub struct Options {
+    pub minimal: bool = false
+    pub frontmatter: bool = false
+    pub interact: bool = false
+    pub origin: str = ""
+    pub exclude: Vec<str> = []
+    pub include: Vec<str> = []
+}
+
+pub fn Options.default() -> Options {
+    Options {}
+}
+
+pub fn Options.minimal_preset() -> Options {
+    Options { minimal: true }
+}
+
+/// Tracking and analytics query keys stripped in `--minimal`.
+pub fn is_tracking_param(name: str) -> bool {
+    let n = std.text.ascii_lower_str(name)
+    if n.starts_with("utm_") { return true }
+    n == "fbclid" || n == "gclid" || n == "gclsrc" || n == "dclid" || n == "msclkid" || n == "mc_cid" || n == "mc_eid" || n == "igshid" || n == "yclid" || n == "_ga" || n == "_gl" || n == "ref" || n == "ref_src" || n == "spm"
+}
+
+/// Strip tracking query parameters from a URL. Fragments are preserved.
+pub fn clean_url(url: str, origin: str, minimal: bool) -> str {
+    let resolved = resolve_url(url, origin)
+    if !minimal { return resolved }
+    strip_tracking(resolved)
+}
+
+priv fn resolve_url(url: str, origin: str) -> str {
+    if origin.is_empty() { return url.clone() }
+    if url.starts_with("http://") || url.starts_with("https://") || url.starts_with("mailto:") || url.starts_with("data:") {
+        return url.clone()
+    }
+    if url.starts_with("//") {
+        if origin.starts_with("https:") { return "https:$url" }
+        if origin.starts_with("http:") { return "http:$url" }
+        return url.clone()
+    }
+    if url.starts_with("/") {
+        let base = origin_root(origin)
+        let out = base.clone()
+        out.push(url)
+        return out
+    }
+    url.clone()
+}
+
+priv fn origin_root(origin: str) -> str {
+    // Keep scheme://host[:port]
+    let bytes: [u8] = origin
+    let start: u64 = 0
+    if origin.starts_with("https://") { start = 8 }
+    else if origin.starts_with("http://") { start = 7 }
+    else { return origin.clone() }
+    let i = start
+    while i < bytes.len() {
+        let b = bytes[i]
+        if b == '/' || b == '?' || b == '#' { break }
+        i += 1
+    }
+    origin[..i].clone()
+}
+
+priv fn strip_tracking(url: str) -> str {
+    let q = url.find("?") ?? url.len()
+    if q >= url.len() { return url.clone() }
+    let hash = url.find_from("#", q) ?? url.len()
+    let path = url[..q].clone()
+    let query = url[q + 1..hash].clone()
+    let frag = if hash < url.len() { url[hash..].clone() } else { "" }
+    let kept = std.bytes.Bytes.new()
+    let qb: [u8] = query
+    let i: u64 = 0
+    while i < qb.len() {
+        let start = i
+        while i < qb.len() && qb[i] != '&' { i += 1 }
+        if i > start {
+            let part = query[start..i]
+            let eq = part.find("=") ?? part.len()
+            let key = if eq < part.len() { part[..eq].clone() } else { part.clone() }
+            if !is_tracking_param(key) {
+                if kept.len() > 0 { kept.push_byte('&') }
+                kept.push_str(part)
+            }
+        }
+        if i < qb.len() { i += 1 }
+    }
+    let out = path.clone()
+    if kept.len() > 0 {
+        out.push("?")
+        out.push(kept.into_str_lossy())
+    }
+    if !frag.is_empty() { out.push(frag) }
+    out
+}
+
+pub fn tag_listed(list: Vec<str>, name: [u8], from: u64, to: u64) -> bool {
+    for item in list {
+        if std.bytes.eq_ignore_ascii_case(name, from, to, item) { return true }
+        // Allow ".class" / "#id" selectors to be ignored here; tag match only.
+        if item.starts_with(".") || item.starts_with("#") { continue }
+    }
+    false
+}

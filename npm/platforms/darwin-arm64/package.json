@@ -1,0 +1,7 @@
+{
+  "name": "@bloodstream/darwin-arm64",
+  "version": "0.1.0",
+  "os": ["darwin"],
+  "cpu": ["arm64"],
+  "files": ["bloodstream"]
+}

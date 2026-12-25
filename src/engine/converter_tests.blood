@@ -1,0 +1,143 @@
+namespace bloodstream.engine
+
+fn md(html: str) -> str {
+    html_to_markdown_str(html, bloodstream.Options.default())
+}
+
+fn md_min(html: str) -> str {
+    html_to_markdown_str(html, bloodstream.Options.minimal_preset())
+}
+
+test "heading and paragraph" {
+    let out = md("<h1>Hello</h1><p>World</p>")
+    assert out.contains("# Hello")
+    assert out.contains("World")
+}
+
+test "bold italic strike inline code" {
+    let out = md("<p><strong>bold</strong> <em>italic</em> <del>gone</del> <code>x</code></p>")
+    assert out.contains("**bold**")
+    assert out.contains("*italic*")
+    assert out.contains("~~gone~~")
+    assert out.contains("`x`")
+}
+
+test "fenced code keeps language" {
+    let out = md("<pre><code class=\"language-rust\">fn main() {}</code></pre>")
+    assert out.contains("```rust")
+    assert out.contains("fn main() {}")
+}
+
+test "unordered nested lists" {
+    let out = md("<ul><li>one</li><li>two<ul><li>nested</li></ul></li></ul>")
+    assert out.contains("- one")
+    assert out.contains("- two")
+    assert out.contains("nested")
+}
+
+test "ordered list" {
+    let out = md("<ol><li>alpha</li><li>beta</li></ol>")
+    assert out.contains("1. alpha")
+    assert out.contains("2. beta")
+}
+
+test "task list" {
+    let out = md("<ul><li><input type=\"checkbox\" checked> done</li><li><input type=\"checkbox\"> todo</li></ul>")
+    assert out.contains("[x]")
+    assert out.contains("[ ]")
+}
+
+test "blockquote" {
+    let out = md("<blockquote><p>quoted</p></blockquote>")
+    assert out.contains("quoted")
+}
+
+test "horizontal rule" {
+    let out = md("<p>a</p><hr><p>b</p>")
+    assert out.contains("---")
+}
+
+test "links and images" {
+    let out = md("<p><a href=\"https://example.com\">ex</a> <img src=\"/a.png\" alt=\"pic\"></p>")
+    assert out.contains("[ex](https://example.com)")
+    assert out.contains("![pic](/a.png)")
+}
+
+test "gfm table alignment and pipe escape" {
+    let html = "<table><tr><th align=\"left\">A</th><th align=\"center\">B</th><th align=\"right\">C</th></tr><tr><td>1|x</td><td>2</td><td>3</td></tr></table>"
+    let out = md(html)
+    assert out.contains("| A | B | C |")
+    assert out.contains(":---:")
+    assert out.contains("1\\|x")
+}
+
+test "entities amp and hex" {
+    let out = md("<p>A &amp; B &#x21; &#33;</p>")
+    assert out.contains("A & B ! !")
+}
+
+test "comments and cdata" {
+    let out = md("<p>keep<!-- hide --></p><![CDATA[raw]]>")
+    assert out.contains("keep")
+    assert !out.contains("hide")
+    assert out.contains("raw")
+}
+
+test "unclosed tags still emit text" {
+    let out = md("<h1>Open<p>para<strong>bold")
+    assert out.contains("Open")
+    assert out.contains("para")
+    assert out.contains("bold")
+}
+
+test "void br and img without close" {
+    let out = md("<p>a<br>b<img src=\"x.png\" alt=\"x\"></p>")
+    assert out.contains("a")
+    assert out.contains("b")
+    assert out.contains("![x](x.png)")
+}
+
+test "script and style dropped" {
+    let out = md("<p>visible</p><script>secret()</script><style>p{}</style>")
+    assert out.contains("visible")
+    assert !out.contains("secret")
+    assert !out.contains("p{}")
+}
+
+test "streaming across tag boundary" {
+    let c = StreamConverter.new(bloodstream.Options.default())
+    c.push("<h1>Hel")
+    c.push("lo</h1><p>Wor")
+    c.push("ld</p>")
+    let out = c.finish()
+    assert out.contains("# Hello")
+    assert out.contains("World")
+}
+
+test "streaming entity split" {
+    let c = StreamConverter.new(bloodstream.Options.default())
+    c.push("<p>A &am")
+    c.push("p; B</p>")
+    let out = c.finish()
+    assert out.contains("A & B")
+}
+
+test "frontmatter extracts title and description" {
+    let html = "<html><head><title>Doc</title><meta name=\"description\" content=\"About\"><link rel=\"canonical\" href=\"https://ex.test/a\"></head><body><p>Hi</p></body></html>"
+    let opts = bloodstream.Options { frontmatter: true }
+    let out = html_to_markdown_str(html, opts)
+    assert out.contains("title: Doc")
+    assert out.contains("description: About")
+    assert out.contains("canonical:")
+    assert out.contains("https://ex.test/a")
+    assert out.contains("Hi")
+}
+
+test "minimal strips nav and tracking params" {
+    let html = "<nav>Menu</nav><p><a href=\"https://ex.test/?utm_source=x&id=1\">Go</a></p><footer>End</footer>"
+    let out = md_min(html)
+    assert !out.contains("Menu")
+    assert !out.contains("End")
+    assert out.contains("id=1")
+    assert !out.contains("utm_source")
+}

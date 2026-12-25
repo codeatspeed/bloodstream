@@ -1,0 +1,34 @@
+{
+  "fixtures": {
+    "wikipedia-medium": {
+      "bytes": 208014,
+      "mdream_napi_ms": 1.268732,
+      "bloodstream_wasm_ms": 2.206921999999963,
+      "turndown_ms": 28.946922000000086,
+      "node_html_markdown_ms": 35.77430400000003,
+      "nhm_iters": 50
+    },
+    "github-docs-large": {
+      "bytes": 402381,
+      "mdream_napi_ms": 1.1962119999998322,
+      "bloodstream_wasm_ms": 2.127918999999565,
+      "turndown_ms": 28.186792999999852,
+      "node_html_markdown_ms": 38.9662959999996,
+      "nhm_iters": 50
+    },
+    "wikipedia-xl": {
+      "bytes": 2456193,
+      "mdream_napi_ms": 11.261374000001524,
+      "bloodstream_wasm_ms": 23.699596000000383,
+      "turndown_ms": 392.24287000000004,
+      "node_html_markdown_ms": 10927.008061000008,
+      "nhm_iters": 5
+    }
+  },
+  "wasm": {
+    "bloodstream_raw": 121385,
+    "mdream_edge": 292813,
+    "mdream_markdown": 235323
+  },
+  "tokens": {}
+}

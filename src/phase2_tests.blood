@@ -1,0 +1,53 @@
+namespace bloodstream
+
+test "exclude drops selected tags" {
+    let opts = Options { exclude: ["h1"] }
+    let out = bloodstream.engine.html_to_markdown("<h1>Hide</h1><p>Keep</p>", opts)
+    assert !out.contains("Hide")
+    assert out.contains("Keep")
+}
+
+test "include keeps only requested extras plus core" {
+    let opts = Options { include: ["custom-box"] }
+    let out = bloodstream.engine.html_to_markdown("<custom-box>Box</custom-box><p>P</p>", opts)
+    assert out.contains("Box")
+    assert out.contains("P")
+}
+
+test "splitter respects headings and fences" {
+    let md = "# One\n\npara one\n\n# Two\n\n```\ncode\nblock\n```\n\n# Three\n\nend\n"
+    let chunks = split_markdown(md, 8)
+    assert chunks.len() >= 2
+    let joined = join_chunks(chunks.clone())
+    assert joined.contains("```")
+    assert joined.contains("# Two")
+}
+
+test "interact mode lists button and link" {
+    let html = "<button id=\"save\">Save</button><a href=\"/x\" data-testid=\"go\">Go</a><p>ignore</p>"
+    let out = bloodstream.engine.html_to_markdown(html, Options { interact: true })
+    assert out.contains("button")
+    assert out.contains("#save")
+    assert out.contains("Save")
+    assert out.contains("[data-testid=\"go\"]")
+    assert !out.contains("ignore")
+}
+
+test "llms generator writes index and full files" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/site")?
+        std.sys.write_text("/site/index.html", "<html><head><title>Home</title><meta name=\"description\" content=\"Hi\"></head><body><h1>Home</h1><p>Welcome</p></body></html>")?
+        std.sys.Fs.make_dir_all("/site/docs")?
+        std.sys.write_text("/site/docs/guide.html", "<html><head><title>Guide</title></head><body><p>Read me</p></body></html>")?
+        let n = generate_llms("/site", Options.minimal_preset())?
+        assert n == 2
+        let index = std.sys.Fs.read_text("/site/llms.txt")?
+        let full = std.sys.Fs.read_text("/site/llms-full.txt")?
+        assert index.contains("Home")
+        assert index.contains("Guide")
+        assert full.contains("Welcome")
+        assert full.contains("Read me")
+        assert std.sys.Fs.exists("/site/index.md")?
+        assert std.sys.Fs.exists("/site/docs/guide.md")?
+    }
+}

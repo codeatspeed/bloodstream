@@ -1,0 +1,118 @@
+namespace bloodstream
+
+pub struct PageMeta {
+    pub path: str
+    pub title: str
+    pub description: str
+    pub markdown: str
+}
+
+/// Walk `dir` for `.html` files, write sibling `.md` files, and emit `llms.txt` plus `llms-full.txt`.
+pub fn generate_llms(dir: str, opts: Options) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let pages: Vec<PageMeta> = []
+    collect_html(dir, dir, mut pages, opts)?
+    let index = std.bytes.Bytes.new()
+    let full = std.bytes.Bytes.new()
+    index.push_str("# llms.txt\n\n")
+    for p in pages {
+        index.push_str("- [")
+        let title = if p.title.is_empty() { p.path.clone() } else { p.title.clone() }
+        index.push_str(title)
+        index.push_str("](")
+        index.push_str(p.path)
+        index.push_str(")")
+        if !p.description.is_empty() {
+            index.push_str(": ")
+            index.push_str(p.description)
+        }
+        index.push_byte('\n')
+        full.push_str("# ")
+        full.push_str(title)
+        full.push_str("\n\n")
+        full.push_str(p.markdown)
+        if !p.markdown.ends_with("\n") { full.push_byte('\n') }
+        full.push_byte('\n')
+    }
+    let index_path = std.path.join(dir, "llms.txt")
+    let full_path = std.path.join(dir, "llms-full.txt")
+    std.sys.Fs.write_atomic(index_path, index.view_of())?
+    std.sys.Fs.write_atomic(full_path, full.view_of())?
+    pages.len()
+}
+
+priv fn collect_html(root: str, dir: str, mut pages: Vec<PageMeta>, opts: Options) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let entries = std.sys.Fs.list(dir)?
+    for e in entries {
+        let path = std.path.join(dir, e.name)
+        if e.kind is std.sys.FileKind.Dir {
+            if e.name == "." || e.name == ".." { continue }
+            collect_html(root, path, mut pages, opts)?
+            continue
+        }
+        if !(e.kind is std.sys.FileKind.File) { continue }
+        if !e.name.ends_with(".html") && !e.name.ends_with(".htm") { continue }
+        let raw = std.sys.Fs.read(path)?
+        let conv = Options {
+            minimal: true
+            frontmatter: true
+            interact: false
+            origin: opts.origin.clone()
+            exclude: opts.exclude.clone()
+            include: opts.include.clone()
+        }
+        let md = bloodstream.engine.html_to_markdown(raw.view_of(), conv)
+        let md_path = html_to_md_path(path)
+        std.sys.Fs.write_atomic(md_path, std.bytes.of_str(md))?
+        let rel = rel_path(root, md_path)
+        let title = frontmatter_field(md, "title")
+        let description = frontmatter_field(md, "description")
+        pages.push(PageMeta { path: rel, title, description, markdown: md })
+    }
+}
+
+priv fn html_to_md_path(path: str) -> str {
+    if path.ends_with(".html") {
+        let stem = path[..path.len() - 5].clone()
+        stem.push(".md")
+        return stem
+    }
+    if path.ends_with(".htm") {
+        let stem = path[..path.len() - 4].clone()
+        stem.push(".md")
+        return stem
+    }
+    let out = path.clone()
+    out.push(".md")
+    out
+}
+
+priv fn rel_path(root: str, path: str) -> str {
+    if path.starts_with(root) {
+        let rest = if path.len() > root.len() && (root.ends_with("/") || path.byte(root.len()) == '/') {
+            let skip = if root.ends_with("/") { root.len() } else { root.len() + 1 }
+            path[skip..].clone()
+        } else {
+            path[root.len()..].clone()
+        }
+        return rest
+    }
+    path.clone()
+}
+
+priv fn frontmatter_field(md: str, key: str) -> str {
+    if !md.starts_with("---\n") { return "" }
+    let lines = md.lines()
+    let i: u64 = 1
+    while i < lines.len() {
+        let line = lines[i].clone()
+        if line == "---" { break }
+        let prefix = key.clone()
+        prefix.push(":")
+        if line.starts_with(prefix) {
+            let v = line[prefix.len()..].clone()
+            return v.trim()
+        }
+        i += 1
+    }
+    ""
+}

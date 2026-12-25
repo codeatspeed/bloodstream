@@ -1,0 +1,74 @@
+namespace bloodstream
+
+/// Heading-aware Markdown splitter. `max_tokens` is an approximate o200k-style budget
+/// (about 4 characters per token, with punctuation as its own token). Code fences and
+/// tables stay intact even when they exceed the budget.
+pub fn split_markdown(md: str, max_tokens: u64) -> Vec<str> {
+    let budget = if max_tokens == 0 { 1 } else { max_tokens }
+    let lines = md.lines()
+    let chunks: Vec<str> = []
+    let cur = std.bytes.Bytes.new()
+    let cur_tokens: u64 = 0
+    let in_fence = false
+    let in_table = false
+    for line in lines {
+        let fence = line.starts_with("```")
+        let table = line.starts_with("|")
+        let heading = line.starts_with("#")
+        let line_tokens = estimate_tokens(line) + 1
+        let would = cur_tokens + line_tokens
+        let boundary = heading && !in_fence && !in_table && cur.len() > 0
+        if !in_fence && !in_table && cur.len() > 0 && (would > budget || (boundary && cur_tokens * 2 > budget)) {
+            chunks.push(finish_chunk(mut cur))
+            cur_tokens = 0
+        }
+        if cur.len() > 0 { cur.push_byte('\n') }
+        cur.push_str(line)
+        cur_tokens += line_tokens
+        if fence { in_fence = !in_fence }
+        in_table = table && !in_fence
+        if !in_fence && !in_table && cur_tokens >= budget && !heading {
+            // keep going until a safe boundary if we are inside a paragraph; flush on blank line
+        }
+        if line.is_empty() && !in_fence && !in_table && cur_tokens >= budget {
+            chunks.push(finish_chunk(mut cur))
+            cur_tokens = 0
+        }
+    }
+    if cur.len() > 0 { chunks.push(finish_chunk(mut cur)) }
+    chunks
+}
+
+priv fn finish_chunk(mut cur: std.bytes.Bytes) -> str {
+    let s = cur.into_str_lossy()
+    cur = std.bytes.Bytes.new()
+    let out = s.clone()
+    if !out.ends_with("\n") { out.push("\n") }
+    out
+}
+
+pub fn estimate_tokens(s: str) -> u64 {
+    let b: [u8] = s
+    if b.len() == 0 { return 0 }
+    let tokens: u64 = 0
+    let in_word = false
+    let i: u64 = 0
+    while i < b.len() {
+        let c = b[i]
+        let word = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c >= 0x80
+        if word {
+            if !in_word { tokens += 1; in_word = true }
+        } else {
+            in_word = false
+            if c != ' ' && c != '\n' && c != '\t' && c != '\r' { tokens += 1 }
+        }
+        i += 1
+    }
+    // Blend with char/4 so long tokens still count.
+    let by_len = (b.len() + 3) / 4
+    if by_len > tokens { by_len } else { tokens }
+}
+
+pub fn join_chunks(chunks: Vec<str>) -> str {
+    std.text.join(chunks, "\n---\n")
+}

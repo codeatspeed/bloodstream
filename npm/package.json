@@ -1,0 +1,27 @@
+{
+  "name": "bloodstream",
+  "version": "0.1.0",
+  "description": "Single-pass HTML-to-Markdown engine with a native CLI and WASM fallback",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "bloodstream": "./bin/bloodstream.js"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./wasm": "./wasm.js"
+  },
+  "files": [
+    "bin",
+    "index.js",
+    "wasm.js",
+    "wasm",
+    "README.md"
+  ],
+  "optionalDependencies": {
+    "@bloodstream/linux-x64": "0.1.0",
+    "@bloodstream/darwin-arm64": "0.1.0",
+    "@bloodstream/darwin-x64": "0.1.0",
+    "@bloodstream/win32-x64": "0.1.0"
+  }
+}

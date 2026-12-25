@@ -18,7 +18,9 @@ TypeScript package.
 
 ## Use
 
-The package is not on npm yet. Until it is, [build it from source](#build).
+```sh
+npm install bloodstream
+```
 
 **Node.js, Bun, Deno**
 
@@ -69,7 +71,7 @@ await page.click(elements[0].selector)
 **GitHub Actions**: your built site as Markdown
 
 ```yaml
-- uses: codeatspeed/bloodstream@main
+- uses: codeatspeed/bloodstream@v0.2.0
   with:
     input-dir: dist
     site-url: https://example.com/

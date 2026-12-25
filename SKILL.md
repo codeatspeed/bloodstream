@@ -10,7 +10,6 @@ compatibility: Node.js 20 or newer for npx. The native program needs nothing.
 `npx bloodstream` runs the npm package. A copy built from
 [the repository](https://github.com/codeatspeed/bloodstream) is the program `bloodstream`, with the same
 options except `crawl`.
-The npm package is not published yet. Until it is, build the program with `sh scripts/native.sh`.
 
 ## Read a page
 

@@ -2,14 +2,16 @@
 
 ## Install it
 
-The package is not on npm yet. When it is, this will be all:
-
 ```sh
 npm install bloodstream          # for JavaScript
 npx bloodstream --help           # the command line program
 ```
 
-Until then, build it from source. You need [Blood](https://github.com/anomalyco/blood) 0.0.22, Node.js, and
+The package has the native program for macOS on Apple silicon, Linux on x64 and arm64 (glibc 2.34 or newer),
+and Windows on x64. Everywhere else it runs the same converter as WASM, with the same options. An Intel Mac
+program is blocked by a [compiler bug](../REPRO.md).
+
+To build it from source, you need [Blood](https://github.com/anomalyco/blood) 0.0.22, Node.js, and
 LLVM with `wasm-ld` and `wasm-opt`. On macOS:
 
 ```sh
@@ -21,10 +23,6 @@ npm install ./npm                # in your own project, with the path to this fo
 
 That also writes `dist/bloodstream`, the command line program as one file. Copy it to any directory on
 your `PATH`. `sh scripts/native.sh` builds only this file and needs only Blood.
-
-The native program is built and tested for macOS on Apple silicon, Linux on x64 and arm64, and Windows
-on x64. Everywhere else the package runs the same converter as WASM, with the same options. An Intel Mac
-program is blocked by a [compiler bug](../REPRO.md).
 
 ## Convert a page
 
@@ -208,7 +206,7 @@ bloodstream llms ./site --origin https://example.com
 This writes a `.md` file next to every HTML file, plus `llms.txt` and `llms-full.txt`. In GitHub Actions:
 
 ```yaml
-- uses: codeatspeed/bloodstream@main
+- uses: codeatspeed/bloodstream@v0.2.0
   with:
     input-dir: dist
     site-url: https://example.com/

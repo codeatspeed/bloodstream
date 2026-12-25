@@ -21,7 +21,7 @@ const fewer = 100 * (1 - (tokens["bloodstream --minimal"] as number) / (tokens.h
         <h1>Keep the words. Lose the HTML.</h1>
         <div class="side">
           <p class="lede">bloodstream turns web pages into clean Markdown for language models and docs. It reads the page once, builds no DOM, and writes Markdown while the HTML is still arriving.</p>
-          <p class="go"><a class="main" href={`${base}playground/`}>Try it on your HTML</a><a href="#build">Build it</a></p>
+          <p class="go"><a class="main" href={`${base}playground/`}>Try it on your HTML</a><a href="#install">Install it</a></p>
         </div>
       </div>
     </div>
@@ -42,15 +42,14 @@ const fewer = 100 * (1 - (tokens["bloodstream --minimal"] as number) / (tokens.h
         <div><dt>Chunks at the right places</dt><dd><code>--split</code> cuts at headings, then blocks, then sentences. It never cuts a table or a code block.</dd></div>
       </dl>
     </section>
-    <section class="wrap" id="build">
-      <h2>Build it from source</h2>
+    <section class="wrap" id="install">
+      <h2>Install it</h2>
       <div class="cols">
         <div>
-          <div class="cell"><pre data-copy tabindex="0" aria-label="Build commands"><span class="loc">$</span> git clone https://github.com/codeatspeed/bloodstream
-<span class="loc">$</span> cd bloodstream
-<span class="loc">$</span> sh scripts/build.sh
-<span class="loc">$</span> curl -s https://example.com | dist/bloodstream --minimal</pre></div>
-          <p>You need <a href="https://github.com/anomalyco/blood">Blood</a> 0.0.22, Node.js and LLVM. The npm package is ready but not published yet. <a href={`${base}guide/`}>Read the guide</a></p>
+          <div class="cell"><pre data-copy tabindex="0" aria-label="Install commands"><span class="loc">$</span> npm install bloodstream
+<span class="loc">$</span> curl -s https://example.com | npx bloodstream --minimal
+<span class="loc">$</span> npx bloodstream crawl https://example.com/docs/</pre></div>
+          <p>One package has the command line program, the JavaScript API, a crawler and adapters for Vite and web servers. <a href={`${base}guide/`}>Read the guide</a></p>
         </div>
         <ul>
           <li><strong>It is early.</strong> Blood is a pre-alpha language, so expect rough edges.</li>

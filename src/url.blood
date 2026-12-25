@@ -1,0 +1,241 @@
+namespace bloodstream
+
+/// Append `raw` (an attribute value) as a Markdown link destination: references decoded, resolved
+/// against `opts.origin`, tracking parameters removed under `minimal`, and escaped so the
+/// destination cannot end early. Returns false when the link should be plain text instead.
+@overflow(wrap)
+pub fn push_link_url(mut out: bloodstream.engine.Out, data: [u8], from: u64, to: u64, opts: Options, in_table: bool) -> bool {
+    if from == to { return false }
+    let at = out.len()
+    // Common case: nothing to resolve or escape, and at most `&amp;` to decode.
+    if opts.origin.len() == 0 {
+        if to - from > 1 && data[from] == '/' && data[from + 1] == '/' { out.puts("https:") }
+        let seen = copy_url(mut out, data, from, to)
+        if (seen & 64) == 0 {
+            let u = out.view_range(at, out.len())
+            if is_script(u) || (opts.minimal && (u[0] == '#' || is_data(u))) { return false }
+            if (seen & 128) == 0 || is_literal(u, opts.minimal) { return true }
+        }
+        out.truncate(at)
+    }
+    push_link_url_slow(mut out, data[from..to], opts, in_table)
+}
+
+@inline(never)
+priv fn push_link_url_slow(mut out: bloodstream.engine.Out, raw: [u8], opts: Options, in_table: bool) -> bool {
+    let url = std.bytes.Bytes.with_capacity(raw.len())
+    decode_url(mut url, raw)
+    let u = url.view_of()
+    if u.len() == 0 || is_script(u) { return false }
+    if opts.minimal && (u[0] == '#' || is_data(u)) { return false }
+    let full = std.bytes.Bytes.with_capacity(u.len() + opts.origin.len())
+    resolve_url(mut full, u, opts.origin.view_of())
+    if opts.minimal { strip_tracking(mut full) }
+    push_escaped(mut out, full.view_of(), in_table)
+    true
+}
+
+/// Copy a URL, turning `&amp;` into `&`. Returns which of the byte classes 64 and 128 it has; the
+/// copy is not usable when 64 is among them.
+@overflow(wrap)
+priv fn copy_url(mut out: bloodstream.engine.Out, data: [u8], from: u64, to: u64) -> u8 {
+    // A bit per kind of byte: 1 is controls, 2 is space and `&`, 4 is `(` and `)`, 8 is `<` and
+    // `>`, 16 is `?`, 32 is `\\` and `|`.
+    let low = std.simd.u8x16.from_array([3, 1, 1, 1, 1, 1, 3, 1, 5, 5, 1, 1, 41, 1, 9, 17])
+    let high = std.simd.u8x16.from_array([1, 1, 6, 24, 0, 32, 0, 32, 0, 0, 0, 0, 0, 0, 0, 0])
+    let seen: u8 = 0
+    let i = from
+    while i < to {
+        if i + 16 <= data.len() {
+            let v = std.simd.u8x16.load(data, i)
+            let kind = low.swizzle(v & std.simd.u8x16.splat(15)) & high.swizzle(v >> std.simd.u8x16.splat(4))
+            let any = (kind != std.simd.u8x16.splat(0)).bitmask()
+            let left = std.num.min(to - i, 16)
+            if (any & ((1 << left.to_u32()) - 1)) == 0 {
+                out.put_block(v, left)
+                i += left
+                continue
+            }
+            let n = any.trailing_zeros().to_u64()
+            out.put_block(v, n)
+            i += n
+        }
+        let b = data[i]
+        if b == '&' {
+            if i + 5 > to || std.bytes.load_u32_le(data, i + 1) != 0x3B706D61 { return 64 }
+            i += 4
+        } else { seen = seen | bloodstream.engine.CLS[b.to_u64()] }
+        out.put(b)
+        i += 1
+    }
+    seen
+}
+
+/// Whether a URL whose only special bytes are `(`, `)` and `?` can be written as it is.
+@overflow(wrap)
+priv fn is_literal(u: [u8], minimal: bool) -> bool {
+    let depth: u64 = 0
+    for b in u {
+        if b == '(' { depth += 1 }
+        if b == ')' {
+            if depth == 0 { return false }
+            depth -= 1
+        }
+        if b == '?' && minimal { return false }
+    }
+    depth == 0
+}
+
+priv fn is_script(u: [u8]) -> bool { u.len() >= 11 && (u[0] | 32) == 'j' && bloodstream.engine.eq_ci(u, 0, 11, "javascript:") }
+priv fn is_data(u: [u8]) -> bool { u.len() >= 5 && (u[0] | 32) == 'd' && bloodstream.engine.eq_ci(u, 0, 5, "data:") }
+
+/// Decode references, trim, and drop the tabs and newlines that browsers ignore in URLs.
+priv fn decode_url(mut out: std.bytes.Bytes, raw: [u8]) {
+    let i: u64 = 0
+    let end = raw.len()
+    while i < end && bloodstream.engine.is_space(raw[i]) { i += 1 }
+    while end > i && bloodstream.engine.is_space(raw[end - 1]) { end -= 1 }
+    while i < end {
+        let b = raw[i]
+        if b == '&' {
+            let e = bloodstream.engine.decode_entity(raw, i, end)
+            if e.cp == 0 { bloodstream.engine.put(mut out, '&') } else { bloodstream.engine.put_scalar(mut out, e.cp) }
+            i = e.next
+            continue
+        }
+        if b != '\n' && b != '\t' && b != '\r' { bloodstream.engine.put(mut out, b) }
+        i += 1
+    }
+}
+
+/// Offset of the first `:` that ends a URL scheme, or 0.
+priv fn scheme_end(u: [u8]) -> u64 {
+    let i: u64 = 0
+    while i < u.len() {
+        let b = u[i]
+        if b == ':' { return i }
+        if !(bloodstream.engine.is_letter(b) || (i > 0 && (bloodstream.engine.is_alnum(b) || b == '+' || b == '-' || b == '.'))) { return 0 }
+        i += 1
+    }
+    0
+}
+
+/// Resolve `u` against `origin` as RFC 3986 does, for the parts links use.
+priv fn resolve_url(mut out: std.bytes.Bytes, u: [u8], base: [u8]) {
+    let scheme = scheme_end(base)
+    if u.len() > 1 && u[0] == '/' && u[1] == '/' {
+        if scheme > 0 { bloodstream.engine.put_bytes(mut out, base[..scheme]) } else { bloodstream.engine.puts(mut out, "https") }
+        bloodstream.engine.put(mut out, ':')
+        bloodstream.engine.put_bytes(mut out, u)
+        return
+    }
+    if scheme == 0 || scheme_end(u) > 0 || u[0] == '#' {
+        bloodstream.engine.put_bytes(mut out, u)
+        return
+    }
+    // base = root + path, without query or fragment.
+    let root = std.num.min(scheme + 3, base.len())
+    while root < base.len() && base[root] != '/' && base[root] != '?' && base[root] != '#' { root += 1 }
+    let path_end = root
+    while path_end < base.len() && base[path_end] != '?' && base[path_end] != '#' { path_end += 1 }
+    bloodstream.engine.put_bytes(mut out, base[..root])
+    if u[0] == '?' {
+        if path_end == root { bloodstream.engine.put(mut out, '/') } else { bloodstream.engine.put_bytes(mut out, base[root..path_end]) }
+        bloodstream.engine.put_bytes(mut out, u)
+        return
+    }
+    let floor = out.len()
+    if u[0] != '/' {
+        let dir = path_end
+        while dir > root && base[dir - 1] != '/' { dir -= 1 }
+        push_path(mut out, base[root..dir], floor)
+    }
+    let q: u64 = 0
+    while q < u.len() && u[q] != '?' && u[q] != '#' { q += 1 }
+    push_path(mut out, u[..q], floor)
+    bloodstream.engine.put_bytes(mut out, u[q..])
+}
+
+/// Append path segments to `out`, resolving `.` and `..` without climbing above `floor`.
+priv fn push_path(mut out: std.bytes.Bytes, path: [u8], floor: u64) {
+    if out.len() == floor || out.byte(out.len() - 1) != '/' { bloodstream.engine.put(mut out, '/') }
+    let i: u64 = 0
+    while i < path.len() {
+        if path[i] == '/' {
+            if out.byte(out.len() - 1) != '/' { bloodstream.engine.put(mut out, '/') }
+            i += 1
+            continue
+        }
+        let end = bloodstream.engine.seek(path, i, path.len(), '/')
+        let seg = path[i..end]
+        if seg.eq("..") {
+            let at = out.len() - 1
+            while at > floor && out.byte(at - 1) != '/' { at -= 1 }
+            out.truncate(std.num.max(at, floor + 1))
+        } else if !seg.eq(".") {
+            bloodstream.engine.put_bytes(mut out, seg)
+        }
+        i = end
+    }
+}
+
+/// Analytics parameters that never change what a page shows.
+const TRACKING: str = "fbclid gclid gclsrc dclid gbraid wbraid msclkid mc_cid mc_eid igshid yclid twclid ttclid _ga _gl _hsenc _hsmi ref_src vero_id"
+
+priv fn is_tracking(key: [u8]) -> bool {
+    if key.len() >= 4 && (key[..4].eq("utm_") || key[..4].eq("mtm_") || key[..4].eq("wmf_")) { return true }
+    has_token(TRACKING, key)
+}
+
+priv fn strip_tracking(mut url: std.bytes.Bytes) {
+    let all = url.view_of()
+    let q = bloodstream.engine.seek(all, 0, all.len(), '?')
+    let hash = bloodstream.engine.seek(all, 0, all.len(), '#')
+    if q >= hash { return }
+    let kept = std.bytes.Bytes.with_capacity(all.len())
+    bloodstream.engine.put_bytes(mut kept, all[..q])
+    let sep: u8 = '?'
+    let i = q + 1
+    while i < hash {
+        let end = bloodstream.engine.seek(all, i, hash, '&')
+        let eq = bloodstream.engine.seek(all, i, end, '=')
+        if end > i && !is_tracking(all[i..eq]) {
+            bloodstream.engine.put(mut kept, sep)
+            bloodstream.engine.put_bytes(mut kept, all[i..end])
+            sep = '&'
+        }
+        i = end + 1
+    }
+    bloodstream.engine.put_bytes(mut kept, all[hash..])
+    url = kept
+}
+
+/// Balanced parentheses are legal in a destination; unbalanced ones need a backslash.
+priv fn push_escaped(mut out: bloodstream.engine.Out, u: [u8], in_table: bool) {
+    let depth: u64 = 0
+    let balanced = true
+    for b in u {
+        if b == '(' { depth += 1 }
+        if b == ')' { if depth == 0 { balanced = false } else { depth -= 1 } }
+    }
+    if depth > 0 { balanced = false }
+    for b in u {
+        if b <= ' ' { out.puts("%20") }
+        else if b == '<' { out.puts("%3C") }
+        else if b == '>' { out.puts("%3E") }
+        else if b == '|' && in_table { out.puts("%7C") }
+        else if (b == '(' || b == ')') && !balanced {
+            out.put('\\')
+            out.put(b)
+        }
+        else { out.put(b) }
+    }
+}
+
+/// Append a file path as a link destination.
+pub fn push_path_url(mut out: std.bytes.Bytes, path: str) {
+    let url = bloodstream.engine.Out.with_capacity(path.len() + 16)
+    let raw = std.bytes.of_str(path)
+    let _ = push_link_url(mut url, raw, 0, raw.len(), Options {}, false)
+    bloodstream.engine.put_bytes(mut out, url.view_of())
+}

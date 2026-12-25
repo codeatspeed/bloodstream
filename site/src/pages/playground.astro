@@ -1,0 +1,120 @@
+---
+// The real converter, in the browser. Nothing that is typed or opened here is sent anywhere.
+import Footer from "../components/Footer.astro";
+import Header from "../components/Header.astro";
+import View from "../components/View.astro";
+import sample from "../data/sample.html?raw";
+import Page from "../layouts/Page.astro";
+---
+<Page title="bloodstream playground" description="Paste HTML and get Markdown. The converter runs in your browser as WASM, and your HTML stays there.">
+  <header class="wrap">
+    <Header />
+    <div class="open"><h1>Paste some HTML.</h1><p class="lede">The converter runs in this tab. Your HTML is not sent anywhere.</p></div>
+  </header>
+  <main class="wrap" id="play">
+    <form>
+      <div class="pick" role="group" aria-label="Output">
+        <button type="button" data-mode="all" aria-pressed="false">Everything</button>
+        <button type="button" data-mode="minimal" aria-pressed="true">For a model</button>
+        <button type="button" data-mode="interact" aria-pressed="false">Buttons and links</button>
+      </div>
+      <fieldset>
+        <label class="check"><input type="checkbox" name="frontmatter" /> Metadata</label>
+        <label>Page address <input name="origin" placeholder="https://example.com/" spellcheck="false" /></label>
+        <label>Drop <input name="exclude" placeholder=".ad, #comments" spellcheck="false" /></label>
+        <label>Keep <input name="include" placeholder="nav#toc" spellcheck="false" /></label>
+      </fieldset>
+    </form>
+    <div class="panes">
+      <div class="pane">
+        <div class="bar"><label for="html">HTML</label><span class="size" id="in-size"></span><label class="file">Open a file<input type="file" accept=".html,.htm,text/html" /></label></div>
+        <textarea id="html" spellcheck="false" autocapitalize="off" autocomplete="off">{sample}</textarea>
+      </div>
+      <div class="pane">
+        <div class="bar"><span id="out-name" hidden>Map</span><View /><span class="size" id="out-size" aria-live="polite">Loading the converter</span><button type="button" id="copy">Copy</button></div>
+        <pre id="out" tabindex="0" aria-label="Output"></pre>
+      </div>
+    </div>
+  </main>
+  <Footer />
+</Page>
+
+<style>
+  .open { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.6rem 2rem; padding-block: clamp(1rem, 2.5vw, 2rem) 1.6rem; }
+  h1 { font-size: clamp(2.6rem, 5.6vw, 4.6rem); }
+  .lede { margin: 0; }
+  form { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.9rem 2rem; }
+  fieldset { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1.2rem; margin: 0; padding: 0; border: 0; color: var(--soft); font-size: 0.95rem; }
+  fieldset[disabled] { opacity: 0.45; }
+  fieldset input:not([type="checkbox"]) { width: 11rem; margin-left: 0.35rem; padding: 0.4rem 0.6rem; border: 1px solid var(--edge); border-radius: 2px; background: none; color: var(--ink); font-family: var(--mono); font-size: 0.85rem; }
+  .check input { accent-color: var(--vein); }
+  .panes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.6rem; margin-top: 1rem; }
+  .pane { display: flex; flex-direction: column; height: max(26rem, calc(100vh - 21rem)); border-radius: 3px; background: var(--cell); color: var(--cell-ink); border-top: 6px solid var(--vein); overflow: hidden; }
+  .pane + .pane { border-color: var(--blood); }
+  .bar { display: flex; align-items: center; gap: 0.9rem; padding: 0.6rem 1.15rem; font-size: 0.95rem; }
+  .bar label:first-child, #out-name { font-weight: 640; }
+  .size { color: var(--cell-soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .file, #copy { position: relative; margin-left: auto; padding: 0.25rem 0.7rem; border: 0; border-radius: 2px; background: #26304c; color: var(--cell-ink); font-size: 0.85rem; cursor: pointer; white-space: nowrap; }
+  .file:hover, #copy:hover { background: #3a4870; }
+  .file:focus-within { outline: 2px solid var(--vein); outline-offset: 2px; }
+  .file input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; font-size: 0; }
+  textarea, #out { flex: 1; width: 100%; min-height: 0; margin: 0; padding: 0.4rem 1.15rem 1.15rem; border: 0; resize: none; overflow: auto; background: none; color: inherit; font-size: 0.85rem; line-height: 1.6; }
+  textarea { color: #a9bbf5; }
+  textarea:focus { outline: none; }
+  .pane:has(textarea:focus-visible) { outline: 2px solid var(--vein); outline-offset: 2px; }
+  .pane :global(.md) { flex: 1; min-height: 0; padding: 0.8rem 1.15rem 1.4rem; }
+  #out { white-space: pre-wrap; overflow-wrap: anywhere; }
+  @media (max-width: 30rem) { .pane + .pane .bar { flex-wrap: wrap; } .pane + .pane .size { order: 1; flex: 1 1 100%; } }
+  @media (max-width: 52rem) { .panes { grid-template-columns: minmax(0, 1fr); } .pane { height: 22rem; } fieldset label:not(.check) { display: flex; justify-content: space-between; align-items: center; width: 100%; } fieldset { width: 100%; } fieldset input:not([type="checkbox"]) { width: 65%; } }
+</style>
+
+<script>
+  import { load } from "../scripts/engine";
+  import { view } from "../scripts/view";
+  const at = <T extends Element>(q: string) => document.querySelector<T>(q)!;
+  const html = at<HTMLTextAreaElement>("#html"), out = at<HTMLElement>("#out"), form = at<HTMLFormElement>("#play form"), size = at("#out-size"), put = view(at(".view"), out);
+  const modes = [...form.querySelectorAll<HTMLButtonElement>("[data-mode]")];
+  const bytes = (s: string) => { const n = new Blob([s]).size; return n < 1000 ? `${n} B` : n < 1e6 ? `${(n / 1000).toFixed(1)} KB` : `${(n / 1e6).toFixed(2)} MB`; };
+  // An opened file can be larger than a text field handles well, so it is kept apart.
+  let mode = "minimal", opened: string | null = null, turn = 0;
+  try {
+    const engine = await load();
+    const show = async () => {
+      const mine = ++turn, source = opened ?? html.value, field = (name: string) => (form.elements.namedItem(name) as HTMLInputElement);
+      const options = { minimal: mode === "minimal", frontmatter: field("frontmatter").checked, origin: field("origin").value.trim(), exclude: field("exclude").value, include: field("include").value };
+      const started = performance.now();
+      const text = mode === "interact" ? await engine.interact(source) : engine.htmlToMarkdown(source, options);
+      const took = performance.now() - started;
+      if (mine !== turn) return;
+      put(text, mode !== "interact", options.origin);
+      at("#in-size").textContent = bytes(source);
+      size.textContent = `${bytes(text)} in ${took < 0.1 ? "under 0.1" : took.toFixed(1)} ms`;
+    };
+    for (const b of modes) b.addEventListener("click", () => {
+      mode = b.dataset.mode!;
+      modes.forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      form.querySelector("fieldset")!.disabled = mode === "interact";
+      at<HTMLElement>("#out-name").hidden = mode !== "interact";
+      show();
+    });
+    form.addEventListener("submit", (e) => e.preventDefault());
+    form.addEventListener("input", show);
+    html.addEventListener("input", () => { opened = null; show(); });
+    at<HTMLInputElement>(".file input").addEventListener("change", async (e) => {
+      const file = (e.target as HTMLInputElement).files?.[0];
+      if (!file) return;
+      const text = await file.text(), limit = 200_000;
+      html.value = text.length > limit ? `${text.slice(0, limit)}\n… ${file.name} is larger than what is shown here. All of it is converted.` : text;
+      opened = text;
+      show();
+    });
+    await show();
+  } catch {
+    size.textContent = "The converter could not be loaded. Reload the page to try again.";
+  }
+  at("#copy").addEventListener("click", async () => {
+    const b = at("#copy");
+    b.textContent = await navigator.clipboard.writeText(out.textContent!).then(() => "Copied", () => "Select to copy");
+    setTimeout(() => (b.textContent = "Copy"), 1800);
+  });
+</script>

@@ -1,0 +1,47 @@
+namespace bloodstream
+
+// Tests for everything around the converter: interact, split, JSON strings and `llms`.
+
+test "interact lists elements with unique selectors and labels" {
+    let html = "<form id=login><label for=e>Work email</label><input id=e type=email><label>Pass <input type=password name=p></label><button>Go &amp; <b>on</b></button><button>Go</button><input type=hidden name=t></form><a href=\"/a\">A</a><a>no</a><div role=button aria-label=Menu>x</div><button data-testid=ok>OK</button><a href=\"/icon\"><img alt=Icon></a>"
+    let want = "input[type=email] #e \"Work email\"\ninput[type=password] input[name=\"p\"] \"Pass\"\nbutton #login > button:nth-of-type(1) \"Go & on\"\nbutton #login > button:nth-of-type(2) \"Go\"\na a[href=\"/a\"] \"A\"\nbutton div[aria-label=\"Menu\"] \"Menu\"\nbutton [data-testid=\"ok\"] \"OK\"\na a[href=\"/icon\"] \"Icon\"\n"
+    bloodstream.engine.same(interact_map(html), want)
+}
+
+test "interact falls back to the path the browser's DOM has" {
+    // Implied </li> and <tbody>, and two links that share an href.
+    let html = "<ul><li><a href=/dup>1</a><li><a href=/dup>2</a></ul><table><tr><td><button>c</button></table>"
+    let want = "a ul:nth-of-type(1) > li:nth-of-type(1) > a:nth-of-type(1) \"1\"\na ul:nth-of-type(1) > li:nth-of-type(2) > a:nth-of-type(1) \"2\"\nbutton table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(1) > td:nth-of-type(1) > button:nth-of-type(1) \"c\"\n"
+    bloodstream.engine.same(interact_map(html), want)
+}
+
+test "split breaks at headings" {
+    let chunks = split_markdown("# A\n\none two three four five six\n\n# B\n\none two three four five six\n", 14)
+    assert chunks.len() == 2
+    bloodstream.engine.same(chunks[0], "# A\n\none two three four five six\n")
+    bloodstream.engine.same(chunks[1], "# B\n\none two three four five six\n")
+}
+
+test "split never cuts code or tables" {
+    let code = "```js\n# not a heading\n\nlet a = 1\n\nlet b = 2\n```\n"
+    let table = "| a | b |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |\n"
+    let chunks = split_markdown("intro\n\n${code}\n${table}\nend\n", 4)
+    assert chunks.contains(code)
+    assert chunks.contains(table)
+}
+
+test "split cuts an overlong paragraph without losing text" {
+    let b = std.bytes.Bytes.new()
+    for _ in 0..200 { b.push_str("some words here. ") }
+    let whole = b.into_str_lossy()
+    let chunks = split_markdown(whole, 50)
+    assert chunks.len() > 10
+    for c in chunks { assert estimate_tokens(std.bytes.of_str(c)) <= 50 }
+    bloodstream.engine.same(std.text.join(chunks, " ").replace("\n", "").replace(" ", ""), whole.replace(" ", ""))
+}
+
+test "JSON strings escape quotes and control characters" {
+    let b = std.bytes.Bytes.new()
+    push_json_string(mut b, "a\"b\\c\n\t\u{1}é")
+    bloodstream.engine.same(b.into_str_lossy(), "\"a\\\"b\\\\c\\n\\t\\u0001é\"")
+}

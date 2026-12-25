@@ -11,5 +11,15 @@ bench/package-lock.json
 npm/node_modules/
 bench/out/*.log
 bench/mdream-pure/target/
+bench/rust-compare/target/
 bench/mdream-pure/Cargo.lock
-dist/bloodstream.raw.wasm
+# Build output: `sh scripts/build.sh`
+dist/bloodstream
+npm/wasm/
+npm/platforms/*/bloodstream
+npm/platforms/*/bloodstream.exe
+# Copied from dist/ by site/scripts/wasm.mjs
+site/public/wasm/
+site/node_modules/
+site/dist/
+site/.astro/

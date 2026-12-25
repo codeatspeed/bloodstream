@@ -3,11 +3,20 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@mdream/rust-linux-x64-gnu": "^2.3.0",
+    "@kreuzberg/html-to-markdown-node": "3.7.2",
+    "@mdream/js": "2.3.0",
     "gpt-tokenizer": "2.9.0",
-    "mdream": "latest",
+    "markdown-it": "14.1.0",
+    "mdream": "2.3.0",
     "node-html-markdown": "2.0.0",
+    "parse5": "7.2.1",
+    "rehype-parse": "9.0.1",
+    "rehype-remark": "10.0.1",
+    "remark-gfm": "4.0.1",
+    "remark-stringify": "11.0.0",
     "turndown": "7.2.2",
-    "turndown-plugin-gfm": "1.0.2"
+    "turndown-plugin-gfm": "1.0.2",
+    "unified": "11.0.5",
+    "yaml": "2.6.1"
   }
 }

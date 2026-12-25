@@ -1,0 +1,54 @@
+---
+// Native conversion against mdream, for each of mdream's test pages.
+import { ms, pages, row } from "../data/results";
+const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
+const races = pages.map((p) => { const r = row("pure", p.id), us = r.bloodstream as number, them = r.mdream as number; return { ...p, us, them, times: them / us }; });
+const least = Math.min(...races.map((r) => r.times)), most = Math.max(...races.map((r) => r.times));
+---
+<section class="wrap" id="speed">
+  <div class="head">
+    <h2>Faster than mdream on mdream’s own pages</h2>
+    <p class="lede">mdream is the fastest of the twelve converters we compared with, so its test pages are the ones we use. bloodstream is <strong>{least.toFixed(1)} to {most.toFixed(1)} times as fast</strong> on all seven.</p>
+  </div>
+  <table>
+    <thead><tr><th>Page</th><th class="lane"><span class="us">bloodstream</span> <span class="them">mdream 2.3.0</span></th><th>Speed</th></tr></thead>
+    <tbody>
+      {races.map((r) => (
+        <tr>
+          <th scope="row">{r.name}<span>{r.size}</span></th>
+          <td class="lane"><i class="us" style={`--w:${(r.us / r.them) * 100}%`}><b>{ms(r.us)}</b></i><i class="them" style="--w:100%"><b>{ms(r.them)}</b></i></td>
+          <td class="times">{r.times.toFixed(1)}×</td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+  <p class="note">Conversion alone, native code, median of 60 runs on an Apple M2. Each row has its own scale. <a href={`${base}benchmarks/`}>Compare eleven other converters, from Node, streaming or on the command line</a></p>
+</section>
+
+<style>
+  .head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1.4rem 3rem; }
+  h2 { flex: 1 1 28rem; max-width: 10.5em; }
+  .lede { flex: 0 1 27rem; margin: 0; }
+  table { width: 100%; margin-top: 2.6rem; border-collapse: collapse; }
+  thead th { padding-bottom: 0.7rem; font-weight: 500; font-size: 0.95rem; color: var(--soft); text-align: left; }
+  thead .us, thead .them { margin-right: 1.2rem; }
+  thead .us::before, thead .them::before { content: ""; display: inline-block; width: 0.75em; height: 0.75em; margin-right: 0.45em; background: var(--blood); }
+  thead .them::before { background: var(--vein); }
+  tbody tr { border-top: 1px solid var(--edge); }
+  tbody tr:last-child { border-bottom: 1px solid var(--edge); }
+  tbody th { width: 13rem; padding-block: 0.8rem; text-align: left; font-size: 1.3rem; font-weight: 680; font-stretch: 80%; line-height: 1.2; }
+  tbody th span { display: block; font-size: 0.88rem; font-weight: 400; font-stretch: 100%; color: var(--soft); }
+  tbody .lane { padding: 0.8rem 0; }
+  i { display: flex; align-items: center; width: calc(var(--w) * 0.86); height: 1.35rem; background: var(--blood); font-style: normal; }
+  i.them { margin-top: 2px; background: var(--vein); }
+  i b { margin-left: calc(100% + 0.6rem); font-weight: 560; font-size: 0.95rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .times { width: 5.5rem; text-align: right; font-size: 2rem; font-weight: 740; font-stretch: 72%; font-variant-numeric: tabular-nums; }
+  thead th:last-child { text-align: right; }
+  .note { margin-top: 1rem; font-size: 0.95rem; color: var(--soft); }
+  @media (max-width: 48rem) {
+    tbody th { width: 7.6rem; font-size: 1.1rem; padding-right: 0.8rem; }
+    .times { width: 3.6rem; font-size: 1.5rem; }
+    i { width: calc(var(--w) * 0.62); }
+    thead .us, thead .them { display: block; }
+  }
+</style>

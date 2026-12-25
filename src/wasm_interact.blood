@@ -1,0 +1,33 @@
+namespace bloodstream.wasm_interact
+
+// WebAssembly surface of `--mode interact`: the page goes in whole, the element map comes out.
+// Separate from `wasm.blood` so programs that only convert do not download it.
+
+struct State { result: std.bytes.Bytes }
+
+/// Map `html` and return a handle for `size`, `read` and `close`.
+@export("bloodstream_interact")
+pub fn bloodstream_interact(html: [u8]) -> u64 {
+    std.hot.box_new<State>(State { result: bloodstream.engine.bytes_of(bloodstream.interact_map(html)) })
+}
+
+@export("bloodstream_interact_size")
+pub fn bloodstream_interact_size(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.result.len().to_u32()
+}
+
+/// Copy the map into `out`.
+@export("bloodstream_interact_read")
+pub fn bloodstream_interact_read(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let n = std.num.min(out.len(), s.result.len())
+    let from = s.result.view_range(0, n)
+    for i in 0..n { out[i] = from[i] }
+    n.to_u32()
+}
+
+@export("bloodstream_interact_close")
+pub fn bloodstream_interact_close(handle: u64) -> bool { std.hot.try_box_drop<State>(handle) }

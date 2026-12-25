@@ -1,110 +1,220 @@
 namespace bloodstream
 
-/// Conversion options shared by the library, CLI, and WASM entry points.
+/// Conversion options shared by the library, CLI and WASM entry points.
 pub struct Options {
+    /// Drop page chrome and spend as few tokens as possible.
     pub minimal: bool = false
+    /// Put YAML frontmatter before the Markdown.
     pub frontmatter: bool = false
+    /// Capture `StreamConverter.meta` without writing it.
+    pub metadata: bool = false
+    /// Emit a map of interactive elements instead of Markdown.
     pub interact: bool = false
-    pub origin: str = ""
-    pub exclude: Vec<str> = []
-    pub include: Vec<str> = []
+    /// Base URL for relative links.
+    pub origin: std.bytes.Bytes = std.bytes.Bytes.new()
+    pub exclude: Vec<Selector> = []
+    /// Elements to keep even when `minimal` or `exclude` would drop them.
+    pub include: Vec<Selector> = []
 }
 
-pub fn Options.default() -> Options {
-    Options {}
+pub fn Options.minimal_preset() -> Options { Options { minimal: true } }
+
+/// A compound selector: `tag`, `.class`, `#id`, `[attr]`, `[attr=value]`, or a tag followed by
+/// one of the others. Empty parts match anything.
+pub struct Selector {
+    key: u64
+    class: std.bytes.Bytes
+    id: std.bytes.Bytes
+    attr: std.bytes.Bytes
+    value: std.bytes.Bytes
 }
 
-pub fn Options.minimal_preset() -> Options {
-    Options { minimal: true }
-}
-
-/// Tracking and analytics query keys stripped in `--minimal`.
-pub fn is_tracking_param(name: str) -> bool {
-    let n = std.text.ascii_lower_str(name)
-    if n.starts_with("utm_") { return true }
-    n == "fbclid" || n == "gclid" || n == "gclsrc" || n == "dclid" || n == "msclkid" || n == "mc_cid" || n == "mc_eid" || n == "igshid" || n == "yclid" || n == "_ga" || n == "_gl" || n == "ref" || n == "ref_src" || n == "spm"
-}
-
-/// Strip tracking query parameters from a URL. Fragments are preserved.
-pub fn clean_url(url: str, origin: str, minimal: bool) -> str {
-    let resolved = resolve_url(url, origin)
-    if !minimal { return resolved }
-    strip_tracking(resolved)
-}
-
-priv fn resolve_url(url: str, origin: str) -> str {
-    if origin.is_empty() { return url.clone() }
-    if url.starts_with("http://") || url.starts_with("https://") || url.starts_with("mailto:") || url.starts_with("data:") {
-        return url.clone()
-    }
-    if url.starts_with("//") {
-        if origin.starts_with("https:") { return "https:$url" }
-        if origin.starts_with("http:") { return "http:$url" }
-        return url.clone()
-    }
-    if url.starts_with("/") {
-        let base = origin_root(origin)
-        let out = base.clone()
-        out.push(url)
-        return out
-    }
-    url.clone()
-}
-
-priv fn origin_root(origin: str) -> str {
-    // Keep scheme://host[:port]
-    let bytes: [u8] = origin
-    let start: u64 = 0
-    if origin.starts_with("https://") { start = 8 }
-    else if origin.starts_with("http://") { start = 7 }
-    else { return origin.clone() }
-    let i = start
-    while i < bytes.len() {
-        let b = bytes[i]
-        if b == '/' || b == '?' || b == '#' { break }
-        i += 1
-    }
-    origin[..i].clone()
-}
-
-priv fn strip_tracking(url: str) -> str {
-    let q = url.find("?") ?? url.len()
-    if q >= url.len() { return url.clone() }
-    let hash = url.find_from("#", q) ?? url.len()
-    let path = url[..q].clone()
-    let query = url[q + 1..hash].clone()
-    let frag = if hash < url.len() { url[hash..].clone() } else { "" }
-    let kept = std.bytes.Bytes.new()
-    let qb: [u8] = query
+/// Parse a comma-separated selector list. `None` when an entry has unsupported syntax.
+pub fn parse_selectors(list: [u8]) -> Option<Vec<Selector>> {
+    let out: Vec<Selector> = []
     let i: u64 = 0
-    while i < qb.len() {
-        let start = i
-        while i < qb.len() && qb[i] != '&' { i += 1 }
-        if i > start {
-            let part = query[start..i]
-            let eq = part.find("=") ?? part.len()
-            let key = if eq < part.len() { part[..eq].clone() } else { part.clone() }
-            if !is_tracking_param(key) {
-                if kept.len() > 0 { kept.push_byte('&') }
-                kept.push_str(part)
-            }
-        }
-        if i < qb.len() { i += 1 }
+    while i < list.len() {
+        let end = bloodstream.engine.seek(list, i, list.len(), ',')
+        let part = trim(list, i, end)
+        i = end + 1
+        if part.0 == part.1 { continue }
+        let .Some(sel) = parse_selector(list[part.0..part.1]) else { return .None }
+        out.push(sel)
     }
-    let out = path.clone()
-    if kept.len() > 0 {
-        out.push("?")
-        out.push(kept.into_str_lossy())
-    }
-    if !frag.is_empty() { out.push(frag) }
-    out
+    .Some(out)
 }
 
-pub fn tag_listed(list: Vec<str>, name: [u8], from: u64, to: u64) -> bool {
-    for item in list {
-        if std.bytes.eq_ignore_ascii_case(name, from, to, item) { return true }
-        // Allow ".class" / "#id" selectors to be ignored here; tag match only.
-        if item.starts_with(".") || item.starts_with("#") { continue }
+priv fn trim(s: [u8], from: u64, to: u64) -> (u64, u64) {
+    let a = from
+    let b = to
+    while a < b && bloodstream.engine.is_space(s[a]) { a += 1 }
+    while b > a && bloodstream.engine.is_space(s[b - 1]) { b -= 1 }
+    (a, b)
+}
+
+@overflow(wrap)
+priv fn parse_selector(b: [u8]) -> Option<Selector> {
+    let i: u64 = 0
+    while i < b.len() && is_name_byte(b[i]) { i += 1 }
+    let sel = Selector {
+        key: if i > 0 { bloodstream.engine.tag_name(b[..i], 0).key } else { 0 }
+        class: std.bytes.Bytes.new()
+        id: std.bytes.Bytes.new()
+        attr: std.bytes.Bytes.new()
+        value: std.bytes.Bytes.new()
+    }
+    while i < b.len() {
+        let kind = b[i]
+        let from = i + 1
+        i = from
+        if kind == '[' {
+            let close = bloodstream.engine.seek(b, i, b.len(), ']')
+            if close >= b.len() || sel.attr.len() > 0 { return .None }
+            let eq = bloodstream.engine.seek(b, i, close, '=')
+            let name = trim(b, i, eq)
+            if name.0 == name.1 { return .None }
+            bloodstream.engine.put_bytes(mut sel.attr, b[name.0..name.1])
+            if eq < close {
+                let from_v = eq + 1
+                let to_v = close
+                if to_v - from_v >= 2 && (b[from_v] == '"' || b[from_v] == '\'') && b[to_v - 1] == b[from_v] {
+                    from_v += 1
+                    to_v -= 1
+                }
+                bloodstream.engine.put_bytes(mut sel.value, b[from_v..to_v])
+            }
+            i = close + 1
+            continue
+        }
+        while i < b.len() && is_name_byte(b[i]) { i += 1 }
+        if i == from { return .None }
+        if kind == '.' && sel.class.len() == 0 { bloodstream.engine.put_bytes(mut sel.class, b[from..i]) }
+        else if kind == '#' && sel.id.len() == 0 { bloodstream.engine.put_bytes(mut sel.id, b[from..i]) }
+        else { return .None }
+    }
+    .Some(sel)
+}
+
+priv fn is_name_byte(b: u8) -> bool { bloodstream.engine.is_alnum(b) || b == '-' || b == '_' || b >= 128 }
+
+pub fn Selector.matches(s: Selector, data: [u8], tag: bloodstream.engine.TagName, to: u64) -> bool {
+    if s.key != 0 && s.key != tag.key { return false }
+    if s.id.len() > 0 {
+        let .Some(v) = bloodstream.engine.find_attr(data, tag.end, to, "id") else { return false }
+        if !data[v.0..v.1].eq(s.id.view_of()) { return false }
+    }
+    if s.class.len() > 0 {
+        let .Some(v) = bloodstream.engine.find_attr(data, tag.end, to, "class") else { return false }
+        if !has_token(data[v.0..v.1], s.class.view_of()) { return false }
+    }
+    if s.attr.len() > 0 {
+        let .Some(v) = bloodstream.engine.find_attr(data, tag.end, to, s.attr.view_of()) else { return false }
+        if s.value.len() > 0 && !data[v.0..v.1].eq(s.value.view_of()) { return false }
+    }
+    true
+}
+
+@overflow(wrap)
+priv fn has_token(list: [u8], token: [u8]) -> bool {
+    let i: u64 = 0
+    while i < list.len() {
+        while i < list.len() && bloodstream.engine.is_space(list[i]) { i += 1 }
+        let from = i
+        while i < list.len() && !bloodstream.engine.is_space(list[i]) { i += 1 }
+        if i > from && list[from..i].eq(token) { return true }
     }
     false
+}
+
+/// Whether an element's attributes mark it as hidden or as page chrome: `hidden`,
+/// `aria-hidden="true"`, `display:none`, a landmark role other than main content, or one of the
+/// well-known "not content" class names.
+pub fn is_boilerplate(quotes: bloodstream.engine.Quotes, data: [u8], from: u64, to: u64) -> bool {
+    let at = from
+    for k in 0..to {
+        let a = quotes.attr(data, k, at, to)
+        if a.name == a.name_end { return false }
+        let v = data[a.val..a.val_end]
+        match a.name_end - a.name {
+            4 => {
+                if bloodstream.engine.eq_ci(data, a.name, a.name_end, "role") && is_chrome_role(v) { return true }
+            }
+            5 => {
+                if bloodstream.engine.eq_ci(data, a.name, a.name_end, "class") { if is_chrome_class(data, a.val, a.val_end) { return true } }
+                else if v.len() > 11 && bloodstream.engine.eq_ci(data, a.name, a.name_end, "style") && is_display_none(v) { return true }
+            }
+            6 => {
+                if bloodstream.engine.eq_ci(data, a.name, a.name_end, "hidden") && !v.eq("until-found") { return true }
+            }
+            11 => {
+                if v.eq("true") && bloodstream.engine.eq_ci(data, a.name, a.name_end, "aria-hidden") { return true }
+            }
+            _ => {}
+        }
+        at = a.next
+    }
+    false
+}
+
+priv fn is_chrome_role(v: [u8]) -> bool {
+    v.eq("navigation") || v.eq("search") || v.eq("contentinfo") || v.eq("banner") || v.eq("complementary") || v.eq("menu") || v.eq("menubar") || v.eq("toolbar") || v.eq("dialog")
+}
+
+/// Class tokens that sites use for "do not print / not content". The last three are MediaWiki's
+/// section-edit links and page-tool menus, which sit inside `<main>`.
+@overflow(wrap)
+priv fn is_chrome_class(data: [u8], from: u64, to: u64) -> bool {
+    let i = from
+    // Class lists are long and almost never match, so look only at tokens that start like one of
+    // the names. Reading past `to` is harmless: `is_chrome_token` stops there.
+    let start: u32 = 1
+    while i < to && i > 0 && i + 17 <= data.len() {
+        let before = std.simd.u8x16.load(data, i - 1)
+        let a = std.simd.u8x16.load(data, i)
+        let b = std.simd.u8x16.load(data, i + 1)
+        let pairs = ((a == std.simd.u8x16.splat('n')) & (b == std.simd.u8x16.splat('o'))) |
+            ((a == std.simd.u8x16.splat('b')) & (b == std.simd.u8x16.splat('r'))) |
+            ((a == std.simd.u8x16.splat('m')) & (b == std.simd.u8x16.splat('w'))) |
+            ((a == std.simd.u8x16.splat('v')) & (b == std.simd.u8x16.splat('e')))
+        if pairs.any() {
+            let starts = (before <= std.simd.u8x16.splat(' ')).bitmask() | start
+            let hits = pairs.bitmask() & starts
+            while hits != 0 {
+                let at = i + hits.trailing_zeros().to_u64()
+                if (at == from || bloodstream.engine.is_space(data[at - 1])) && is_chrome_token(data, at, to) { return true }
+                hits &= hits - 1
+            }
+        }
+        start = 0
+        i += 16
+    }
+    while i < to {
+        if (i == from || bloodstream.engine.is_space(data[i - 1])) && is_chrome_token(data, i, to) { return true }
+        i += 1
+    }
+    false
+}
+
+@overflow(wrap)
+priv fn is_chrome_token(data: [u8], from: u64, to: u64) -> bool {
+    let i = from
+    while i < to && !bloodstream.engine.is_space(data[i]) { i += 1 }
+    if i <= from { return false }
+    let v = data[from..i]
+    match i - from {
+        7 => v.eq("noprint")
+        8 => v.eq("no-print")
+        10 => v.eq("breadcrumb") || v.eq("mw-portlet")
+        14 => v.eq("mw-editsection")
+        15 => v.eq("vector-dropdown")
+        _ => false
+    }
+}
+
+priv fn is_display_none(v: [u8]) -> bool {
+    let at = bloodstream.engine.find_text(v, 0, v.len(), "display:")
+    if at >= v.len() { return false }
+    let i = at + 8
+    while i < v.len() && v[i] == ' ' { i += 1 }
+    i + 4 <= v.len() && v[i..i + 4].eq("none")
 }

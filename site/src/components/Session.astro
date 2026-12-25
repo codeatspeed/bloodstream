@@ -1,0 +1,51 @@
+---
+// Real output of the real program for one small page, recorded by scripts/record.mjs.
+import runs from "../data/runs.json";
+import View from "./View.astro";
+import sample from "../data/sample.html?raw";
+const line = (args: string[]) => `bloodstream page.html ${args.join(" ")}`.trim();
+---
+<div class="session">
+  <div class="pick" role="group" aria-label="What to do with the page">
+    {runs.map((r, i) => <button type="button" data-run={i} aria-pressed={String(i === 1)}>{r.name}</button>)}
+  </div>
+  <p class="say" aria-live="polite">{runs[1].say}</p>
+  <div class="cells">
+    <div class="cell in"><p class="loc">page.html</p><pre tabindex="0" aria-label="The page">{sample.trimEnd()}</pre></div>
+    <div class="cell out"><div class="head"><p class="cmd"><span class="loc">$</span> <span class="line">{line(runs[1].args)}</span></p><View /></div><pre tabindex="0" aria-label="Output">{runs[1].out.trimEnd()}</pre></div>
+  </div>
+  <script type="application/json" set:html={JSON.stringify(runs.map((r) => ({ say: r.say, line: line(r.args), out: r.out.trimEnd(), markdown: r.args[0] !== "--mode", base: r.args.includes("--origin") ? r.args[r.args.indexOf("--origin") + 1] : undefined }))).replaceAll("<", "\\u003c")} />
+</div>
+
+<style>
+  .say { margin: 1rem 0 1.2rem; color: var(--soft); }
+  .cells { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.6rem; }
+  .cell { display: flex; flex-direction: column; min-width: 0; }
+  .cell p { padding: 0.7rem 1.15rem 0; font-family: var(--mono); font-size: 0.8125rem; line-height: 1.6; }
+  .in pre { color: #a9bbf5; }
+  .out p { min-height: 3.9rem; overflow-wrap: anywhere; }
+  .head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; padding-right: 1.15rem; }
+  .head p { flex: 1; min-width: 0; padding-right: 0; }
+  .head :global(.view) { margin-top: 0.6rem; }
+  .out :global(.md) { flex: 1; padding: 0.3rem 1.15rem 1.3rem; }
+  .in p { min-height: 3.9rem; }
+  .out .line { color: #fff; }
+  .out pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .cell pre { flex: 1; padding-top: 0; }
+  @media (max-width: 56rem) { .cells { grid-template-columns: minmax(0, 1fr); } .in p, .out p { min-height: 0; padding-bottom: 0.5rem; } .in pre { max-height: 16rem; } }
+</style>
+
+<script>
+  import { view } from "../scripts/view";
+  for (const at of document.querySelectorAll(".session")) {
+    const runs: { say: string; line: string; out: string; markdown: boolean; base?: string }[] = JSON.parse(at.querySelector("script")!.textContent!);
+    const buttons = [...at.querySelectorAll<HTMLButtonElement>("[data-run]")];
+    const put = view(at.querySelector<HTMLElement>(".view")!, at.querySelector<HTMLElement>(".out pre")!);
+    buttons.forEach((b, i) => b.addEventListener("click", () => {
+      buttons.forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      at.querySelector(".say")!.textContent = runs[i].say;
+      at.querySelector(".line")!.textContent = runs[i].line;
+      put(runs[i].out, runs[i].markdown, runs[i].base);
+    }));
+  }
+</script>

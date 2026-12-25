@@ -1,0 +1,59 @@
+---
+// Every converter side by side, for one kind of measurement and one page.
+import { draw, pages, sets } from "../data/results";
+const start = 1;
+---
+<section class="wrap" id="results">
+  <div class="pick" role="group" aria-label="What to compare">
+    {sets.map((s, i) => <button type="button" data-set={i} aria-pressed={String(i === 0)}>{s.name}</button>)}
+  </div>
+  <p class="say" aria-live="polite">{sets[0].say}</p>
+  <div class="pages" role="group" aria-label="Test page">
+    {pages.map((p, i) => <button type="button" data-page={i} aria-pressed={String(i === start)}>{p.name} <span>{p.size}</span></button>)}
+  </div>
+  <ol set:html={draw(sets[0].bars[start])} />
+  <p class="note">Shorter is better everywhere. Recorded on an Apple M2 with mdream 2.3.0: nothing is measured on your computer.</p>
+</section>
+
+<style>
+  section { padding-bottom: 0 !important; }
+  .say { min-height: 3.1em; max-width: 44rem; margin: 1.2rem 0 1rem; color: var(--soft); }
+  .pages { display: flex; flex-wrap: wrap; gap: 0 1.5rem; border-bottom: 1px solid var(--edge); }
+  .pages button { margin-bottom: -1px; padding: 0.5rem 0; border: 0; border-bottom: 3px solid transparent; background: none; cursor: pointer; font-weight: 560; }
+  .pages button:hover { border-color: var(--edge); }
+  .pages button[aria-pressed="true"] { border-color: var(--ink); }
+  .pages span { color: var(--soft); font-weight: 400; }
+  ol { min-height: 25rem; margin: 1.2rem 0 0; padding: 0; list-style: none; }
+  ol :global(li) { display: grid; grid-template-columns: 14rem minmax(0, 1fr); align-items: center; gap: 0 1rem; padding-block: 0.4rem; }
+  ol :global(.tool) { grid-row: 1; color: var(--soft); }
+  ol :global(i) { grid-row: 1; grid-column: 2; min-width: 3px; height: 1.9rem; background: rgb(var(--vein-rgb) / 0.3); }
+  ol :global(.mdream i) { background: var(--vein); }
+  ol :global(.us i) { background: var(--blood); }
+  ol :global(.us .tool) { color: var(--ink); font-weight: 680; }
+  ol :global(b) { grid-row: 1; grid-column: 3; width: 7.5rem; text-align: right; font-size: 1.35rem; font-weight: 720; font-stretch: 76%; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  ol :global(.sub) { grid-column: 2; font-size: 0.88rem; color: var(--soft); }
+  .note { font-size: 0.92rem; color: var(--soft); }
+  @media (max-width: 48rem) {
+    ol :global(li) { grid-template-columns: minmax(0, 1fr) auto; padding-block: 0.55rem; }
+    ol :global(i) { grid-row: 2; grid-column: 1 / -1; height: 1rem; }
+    ol :global(b) { grid-column: 2; width: auto; font-size: 1.2rem; }
+    ol :global(.sub) { grid-column: 1 / -1; }
+  }
+</style>
+
+<script>
+  import { draw, sets } from "../data/results";
+  const at = document.querySelector("#results")!, list = at.querySelector("ol")!;
+  let set = 0, page = 1;
+  const show = () => {
+    at.querySelector(".say")!.textContent = sets[set].say;
+    list.innerHTML = draw(sets[set].bars[page]);
+    for (const b of at.querySelectorAll<HTMLButtonElement>("button")) b.setAttribute("aria-pressed", String(b.dataset.set ? +b.dataset.set === set : +b.dataset.page! === page));
+  };
+  at.addEventListener("click", (e) => {
+    const b = (e.target as Element).closest<HTMLButtonElement>("button");
+    if (!b) return;
+    if (b.dataset.set) set = +b.dataset.set; else page = +b.dataset.page!;
+    show();
+  });
+</script>

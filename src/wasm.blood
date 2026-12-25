@@ -1,27 +1,143 @@
 namespace bloodstream.wasm
 
-/// Convert HTML bytes with a flags bitset:
-/// 1 = minimal, 2 = frontmatter, 4 = interact.
-/// Writes Markdown into `out` and returns the byte length. If `out` is too small,
-/// returns the needed length without writing.
-@export("bloodstream_convert")
-pub fn bloodstream_convert(html: [u8], flags: u32, mut out: [u8]) -> u32 {
+// WebAssembly surface. Every call that produces text fills the converter's result buffer, which
+// JavaScript copies out with `bloodstream_read`. Handles come from `std.hot`, which rejects stale
+// ones. Flags: 1 = minimal, 2 = frontmatter. Interact mode is in `wasm_interact.blood`.
+
+struct State {
+    stream: bloodstream.engine.StreamConverter
+    frontmatter: bool
+    result: std.bytes.Bytes
+}
+
+/// Open a converter. `config` is `origin NUL exclude NUL include`. Returns 0 for a bad selector.
+@export("bloodstream_open")
+pub fn bloodstream_open(flags: u32, config: [u8]) -> u64 {
+    let n = config.len()
+    let a = bloodstream.engine.seek(config, 0, n, '\0')
+    let from_b = std.num.min(a + 1, n)
+    let b = bloodstream.engine.seek(config, from_b, n, '\0')
+    let .Some(exclude) = bloodstream.parse_selectors(config[from_b..b]) else { return 0 }
+    let .Some(include) = bloodstream.parse_selectors(config[std.num.min(b + 1, n)..n]) else { return 0 }
+    let frontmatter = (flags & 2) != 0
     let opts = bloodstream.Options {
         minimal: (flags & 1) != 0
-        frontmatter: (flags & 2) != 0
-        interact: (flags & 4) != 0
+        frontmatter
+        origin: bloodstream.engine.bytes_of(config[..a])
+        exclude
+        include
     }
-    let md = bloodstream.engine.html_to_markdown(html, opts)
-    let bytes: [u8] = md
-    let n = bytes.len()
-    if out.len() < n { return n.to_u32() }
+    std.hot.box_new<State>(State {
+        stream: bloodstream.engine.StreamConverter.new(move opts)
+        frontmatter
+        result: std.bytes.Bytes.new()
+    })
+}
+
+/// Feed a chunk. Returns how many bytes of finished Markdown are ready to read.
+@export("bloodstream_push")
+pub fn bloodstream_push(handle: u64, chunk: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.result.clear()
+    s.stream.push(chunk)
+    // Frontmatter goes first and is only complete at the end.
+    if !s.frontmatter { s.stream.take(mut s.result) }
+    s.result.len().to_u32()
+}
+
+/// End the document with its last chunk, which may be all of it or empty. Returns the size of the
+/// remaining Markdown.
+@export("bloodstream_end")
+pub fn bloodstream_end(handle: u64, chunk: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.stream.end(chunk)
+    if s.frontmatter {
+        s.result = bloodstream.engine.frontmatter(s.stream.meta)
+        s.stream.take(mut s.result)
+    } else { s.result = s.stream.take_rest() }
+    s.result.len().to_u32()
+}
+
+/// Turn UTF-16 into UTF-8 in place and return the new length. The `units` code units are at byte
+/// `units` of `text`, which has room for three bytes a unit. A lone surrogate becomes U+FFFD.
+/// JavaScript engines copy a string out as UTF-16 far faster than they encode it as UTF-8.
+@export("bloodstream_utf8")
+@overflow(wrap)
+pub fn bloodstream_utf8(mut text: [u8], units: u32) -> u32 {
+    let n = units.to_u64()
+    let wide = std.simd.u8x16.from_array([128, 255, 128, 255, 128, 255, 128, 255, 128, 255, 128, 255, 128, 255, 128, 255])
+    let first = std.simd.u8x16.from_array([0, 2, 4, 6, 8, 10, 12, 14, 255, 255, 255, 255, 255, 255, 255, 255])
+    let second = std.simd.u8x16.from_array([255, 255, 255, 255, 255, 255, 255, 255, 0, 2, 4, 6, 8, 10, 12, 14])
     let i: u64 = 0
+    // Never catches up with the reading end: `out <= 3 * i` and the units start at `n`.
+    let out: u64 = 0
     while i < n {
-        out[i] = bytes[i]
-        i += 1
+        while i + 32 <= n {
+            let a = std.simd.u8x16.load(text, n + i * 2)
+            let b = std.simd.u8x16.load(text, n + i * 2 + 16)
+            let c = std.simd.u8x16.load(text, n + i * 2 + 32)
+            let d = std.simd.u8x16.load(text, n + i * 2 + 48)
+            if (((a | b | c | d) & wide) != std.simd.u8x16.splat(0)).any() { break }
+            let low = a.swizzle(first) | b.swizzle(second)
+            let high = c.swizzle(first) | d.swizzle(second)
+            low.store(mut text, out)
+            high.store(mut text, out + 16)
+            i += 32
+            out += 32
+        }
+        while i + 16 <= n {
+            let a = std.simd.u8x16.load(text, n + i * 2)
+            let b = std.simd.u8x16.load(text, n + i * 2 + 16)
+            if (((a | b) & wide) != std.simd.u8x16.splat(0)).any() { break }
+            let v = a.swizzle(first) | b.swizzle(second)
+            v.store(mut text, out)
+            i += 16
+            out += 16
+        }
+        let stop = std.num.min(i + 16, n)
+        while i < stop {
+            let cp = std.bytes.load_u16_le(text, n + i * 2).to_u32()
+            i += 1
+            if cp < 0x80 {
+                text[out] = cp.to_u8()
+                out += 1
+                continue
+            }
+            if cp >= 0xD800 && cp < 0xE000 {
+                let low = if i < n { std.bytes.load_u16_le(text, n + i * 2).to_u32() } else { 0 }
+                if cp < 0xDC00 && low >= 0xDC00 && low < 0xE000 {
+                    cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00)
+                    i += 1
+                } else { cp = 0xFFFD }
+            }
+            if cp < 0x800 { text[out] = (0xC0 | (cp >> 6)).to_u8() } else {
+                if cp < 0x10000 { text[out] = (0xE0 | (cp >> 12)).to_u8() } else {
+                    text[out] = (0xF0 | (cp >> 18)).to_u8()
+                    out += 1
+                    text[out] = (0x80 | ((cp >> 12) & 63)).to_u8()
+                }
+                out += 1
+                text[out] = (0x80 | ((cp >> 6) & 63)).to_u8()
+            }
+            text[out + 1] = (0x80 | (cp & 63)).to_u8()
+            out += 2
+        }
     }
+    out.to_u32()
+}
+
+/// Copy the last result into `out`.
+@export("bloodstream_read")
+pub fn bloodstream_read(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let n = std.num.min(out.len(), s.result.len())
+    let from = s.result.view_range(0, n)
+    let _ = std.slice.copy_bytes(mut out, from)
     n.to_u32()
 }
 
-@export("bloodstream_version")
-pub fn bloodstream_version() -> u32 { 1 }
+@export("bloodstream_close")
+pub fn bloodstream_close(handle: u64) -> bool { std.hot.try_box_drop<State>(handle) }

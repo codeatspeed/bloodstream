@@ -1,118 +1,94 @@
 namespace bloodstream
 
-pub struct PageMeta {
-    pub path: str
-    pub title: str
-    pub description: str
-    pub markdown: str
+struct Page {
+    path: str
+    title: str
+    description: str
+    markdown: str
 }
 
-/// Walk `dir` for `.html` files, write sibling `.md` files, and emit `llms.txt` plus `llms-full.txt`.
+/// Walk `dir` for HTML files, write a `.md` next to each, and emit `llms.txt` (an index in the
+/// llmstxt.org layout) and `llms-full.txt` (every page). Returns the number of pages.
 pub fn generate_llms(dir: str, opts: Options) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
-    let pages: Vec<PageMeta> = []
-    collect_html(dir, dir, mut pages, opts)?
+    let files: Vec<str> = []
+    collect_html(dir, "", mut files)?
+    files.sort()
+    let pages: Vec<Page> = []
+    for rel in files {
+        let raw = std.sys.Fs.read(std.path.join(dir, rel))?
+        let page = page_options(opts, rel)
+        let got = bloodstream.engine.convert(raw, page)
+        let md_path = "${stem(rel)}.md"
+        std.sys.Fs.write_atomic(std.path.join(dir, md_path), std.bytes.of_str(got.markdown))?
+        let title = std.text.from_utf8_lossy(got.meta.title_or_og())
+        if title.is_empty() { title = first_heading(got.markdown) }
+        if title.is_empty() { title = md_path.clone() }
+        let description = std.text.from_utf8_lossy(got.meta.description_or_og())
+        pages.push(Page { path: md_path, title, description, markdown: got.markdown })
+    }
     let index = std.bytes.Bytes.new()
     let full = std.bytes.Bytes.new()
-    index.push_str("# llms.txt\n\n")
+    // The site's name is the title of its root page.
+    let site = if pages.len() > 0 { pages[0].title.clone() } else { "Site" }
+    let about = ""
     for p in pages {
-        index.push_str("- [")
-        let title = if p.title.is_empty() { p.path.clone() } else { p.title.clone() }
-        index.push_str(title)
-        index.push_str("](")
-        index.push_str(p.path)
-        index.push_str(")")
-        if !p.description.is_empty() {
-            index.push_str(": ")
-            index.push_str(p.description)
+        if p.path == "index.md" {
+            site = p.title.clone()
+            about = p.description.clone()
         }
-        index.push_byte('\n')
-        full.push_str("# ")
-        full.push_str(title)
-        full.push_str("\n\n")
-        full.push_str(p.markdown)
-        if !p.markdown.ends_with("\n") { full.push_byte('\n') }
-        full.push_byte('\n')
     }
-    let index_path = std.path.join(dir, "llms.txt")
-    let full_path = std.path.join(dir, "llms-full.txt")
-    std.sys.Fs.write_atomic(index_path, index.view_of())?
-    std.sys.Fs.write_atomic(full_path, full.view_of())?
+    index.push_str("# ${site}\n\n")
+    if !about.is_empty() { index.push_str("> ${about}\n\n") }
+    index.push_str("## Pages\n\n")
+    for p in pages {
+        index.push_str("- [${link_text(p.title)}](")
+        let _ = push_path_url(mut index, p.path)
+        index.push_byte(')')
+        if !p.description.is_empty() { index.push_str(": ${p.description}") }
+        index.push_byte('\n')
+        if full.len() > 0 { full.push_str("\n---\n\n") }
+        full.push_str("<!-- ${p.path} -->\n\n")
+        // Pages that already open with their own heading do not need the title repeated.
+        if !p.markdown.starts_with("# ") { full.push_str("# ${p.title}\n\n") }
+        full.push_str(p.markdown)
+    }
+    std.sys.Fs.write_atomic(std.path.join(dir, "llms.txt"), index.view_of())?
+    std.sys.Fs.write_atomic(std.path.join(dir, "llms-full.txt"), full.view_of())?
     pages.len()
 }
 
-priv fn collect_html(root: str, dir: str, mut pages: Vec<PageMeta>, opts: Options) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
-    let entries = std.sys.Fs.list(dir)?
-    for e in entries {
-        let path = std.path.join(dir, e.name)
-        if e.kind is std.sys.FileKind.Dir {
-            if e.name == "." || e.name == ".." { continue }
-            collect_html(root, path, mut pages, opts)?
-            continue
-        }
-        if !(e.kind is std.sys.FileKind.File) { continue }
-        if !e.name.ends_with(".html") && !e.name.ends_with(".htm") { continue }
-        let raw = std.sys.Fs.read(path)?
-        let conv = Options {
-            minimal: true
-            frontmatter: true
-            interact: false
-            origin: opts.origin.clone()
-            exclude: opts.exclude.clone()
-            include: opts.include.clone()
-        }
-        let md = bloodstream.engine.html_to_markdown(raw.view_of(), conv)
-        let md_path = html_to_md_path(path)
-        std.sys.Fs.write_atomic(md_path, std.bytes.of_str(md))?
-        let rel = rel_path(root, md_path)
-        let title = frontmatter_field(md, "title")
-        let description = frontmatter_field(md, "description")
-        pages.push(PageMeta { path: rel, title, description, markdown: md })
+/// With an origin, relative links resolve against the page's own URL, not the site root.
+priv fn page_options(opts: Options, rel: str) -> Options {
+    let o = opts.clone()
+    o.metadata = true
+    let n = o.origin.len()
+    if n > 0 {
+        if o.origin.byte(n - 1) != '/' { o.origin.push_byte('/') }
+        o.origin.push_str(rel)
     }
+    o
 }
 
-priv fn html_to_md_path(path: str) -> str {
-    if path.ends_with(".html") {
-        let stem = path[..path.len() - 5].clone()
-        stem.push(".md")
-        return stem
-    }
-    if path.ends_with(".htm") {
-        let stem = path[..path.len() - 4].clone()
-        stem.push(".md")
-        return stem
-    }
-    let out = path.clone()
-    out.push(".md")
-    out
-}
+priv fn link_text(s: str) -> str { s.replace("[", "\\[").replace("]", "\\]") }
 
-priv fn rel_path(root: str, path: str) -> str {
-    if path.starts_with(root) {
-        let rest = if path.len() > root.len() && (root.ends_with("/") || path.byte(root.len()) == '/') {
-            let skip = if root.ends_with("/") { root.len() } else { root.len() + 1 }
-            path[skip..].clone()
-        } else {
-            path[root.len()..].clone()
-        }
-        return rest
-    }
-    path.clone()
-}
-
-priv fn frontmatter_field(md: str, key: str) -> str {
-    if !md.starts_with("---\n") { return "" }
-    let lines = md.lines()
-    let i: u64 = 1
-    while i < lines.len() {
-        let line = lines[i].clone()
-        if line == "---" { break }
-        let prefix = key.clone()
-        prefix.push(":")
-        if line.starts_with(prefix) {
-            let v = line[prefix.len()..].clone()
-            return v.trim()
-        }
-        i += 1
-    }
+priv fn first_heading(md: str) -> str {
+    for line in md.lines() { if line.starts_with("# ") { return line[2..].trim() } }
     ""
+}
+
+priv fn collect_html(root: str, rel: str, mut files: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for e in std.sys.Fs.list(if rel.is_empty() { root.clone() } else { std.path.join(root, rel) })? {
+        if e.name == "." || e.name == ".." { continue }
+        let path = if rel.is_empty() { e.name.clone() } else { "${rel}/${e.name}" }
+        if e.kind is std.sys.FileKind.Dir { collect_html(root, path, mut files)? }
+        else if e.kind is std.sys.FileKind.File && stem(e.name) != e.name { files.push(path) }
+    }
+}
+
+/// `path` without its `.html` or `.htm` extension, or unchanged when it has neither.
+priv fn stem(path: str) -> str {
+    let low = std.text.ascii_lower_str(path)
+    if low.ends_with(".html") { return path[..path.len() - 5].clone() }
+    if low.ends_with(".htm") { return path[..path.len() - 4].clone() }
+    path.clone()
 }

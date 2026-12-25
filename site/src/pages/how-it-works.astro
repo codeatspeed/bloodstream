@@ -1,0 +1,57 @@
+---
+import Doc from "../layouts/Doc.astro";
+import View from "../components/View.astro";
+import * as text from "../../../docs/how-it-works.md";
+import { html, sections } from "../scripts/text";
+const parts = sections(await html(text, "docs"));
+const page = `<h1>Tides</h1><p>Leave <b>two h</b><b>ours</b> before high water.</p>\n<ul><li>Bring <code>rope</code></li><li></li><li>and a <a href="/map">map</a></li></ul>`;
+const start = 74;
+---
+<Doc title="How bloodstream works" description="bloodstream reads HTML once and writes Markdown while it reads. What it remembers, what it holds back, and how it is checked." heading="Read once, write once." parts={parts}>
+  <Fragment slot="lede">Drag through a page as if it were still loading. In red is the Markdown that is already final.</Fragment>
+  <section class="wrap" id="stream" data-page={page}>
+    <div class="slide"><label for="at">HTML received</label><input id="at" type="range" min="0" max={page.length} value={start} /><output for="at">{start} of {page.length} bytes</output></div>
+    <div class="cells">
+      <pre class="in" aria-label="HTML"><span class="got">{page.slice(0, start)}</span><span class="rest">{page.slice(start)}</span></pre>
+      <div class="out"><View /><pre aria-label="Markdown so far" aria-live="polite"></pre></div>
+    </div>
+    <p class="note">This runs the real converter in your browser. It keeps the last eight bytes to itself until it knows what follows.</p>
+  </section>
+</Doc>
+
+<style>
+  section { padding-bottom: 0; }
+  .slide { display: grid; grid-template-columns: auto minmax(0, 1fr) 9.5rem; align-items: center; gap: 1rem; }
+  input { width: 100%; accent-color: var(--vein); cursor: grab; }
+  output { text-align: right; font-variant-numeric: tabular-nums; color: var(--soft); }
+  .cells { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; margin-top: 1.2rem; }
+  .in, .out { min-height: 13rem; padding: 1.2rem 1.3rem; border-radius: 3px; }
+  .out { display: flex; flex-direction: column; align-items: flex-start; gap: 0.9rem; }
+  .out > pre, .out > :global(.md) { width: 100%; }
+  pre { margin: 0; font-size: 0.95rem; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .in { background: var(--vein); color: var(--on-vein); }
+  .rest { opacity: 0.38; }
+  .out { background: var(--blood); color: #fff; }
+  :global([data-theme="dark"]) .out { color: #16060a; }
+  .note { margin-top: 0.9rem; font-size: 0.95rem; color: var(--soft); }
+  @media (max-width: 48rem) { .cells { grid-template-columns: minmax(0, 1fr); } .slide { grid-template-columns: 1fr auto; } .slide input { grid-row: 2; grid-column: 1 / -1; } output { width: auto; } }
+</style>
+
+<script>
+  import { load } from "../scripts/engine";
+  import { view } from "../scripts/view";
+  const at = document.querySelector<HTMLElement>("#stream")!, page = at.dataset.page!, input = at.querySelector("input")!;
+  const put = view(at.querySelector<HTMLElement>(".view")!, at.querySelector<HTMLElement>(".out pre")!);
+  const { StreamConverter } = await load();
+  const show = () => {
+    const n = +input.value, converter = new StreamConverter();
+    const early = converter.push(page.slice(0, n)), all = n === page.length ? early + converter.finish() : early;
+    if (n !== page.length) converter.close();
+    at.querySelector(".got")!.textContent = page.slice(0, n);
+    at.querySelector(".rest")!.textContent = page.slice(n);
+    put(all);
+    at.querySelector("output")!.textContent = `${n} of ${page.length} bytes`;
+  };
+  input.addEventListener("input", show);
+  show();
+</script>

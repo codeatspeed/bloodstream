@@ -1,116 +1,360 @@
 namespace bloodstream
 
-/// `--mode interact`: emit a compact map of interactive elements.
-pub fn interact_map(html: [u8], opts: Options) -> str {
-    let o = Options { interact: true, origin: opts.origin.clone(), minimal: opts.minimal, exclude: opts.exclude.clone(), include: opts.include.clone(), frontmatter: false }
-    let c = bloodstream.engine.StreamConverter.new(move o)
-    c.push(html)
-    c.finish()
+// `--mode interact`: one line per interactive element, for browser agents.
+//
+//     button #save "Save"
+//     input[type=email] form#login > input:nth-of-type(1) "Work email"
+//
+// Selectors are tried in order of stability (id, test id, name, aria-label, href) and one is used
+// only when no other element in the document shares it. The fallback is an exact child path from
+// the nearest ancestor with an id.
+
+const NO_ITEM: u64 = 0xFFFFFFFFFFFFFFFF
+const LABEL_MAX: u64 = 80
+
+struct Item {
+    kind: str
+    /// Candidate selectors, most stable first. The last one is always exact.
+    selectors: Vec<str>
+    id: str
+    /// Label from attributes that wins over text, then the raw inner HTML text, then fallbacks.
+    aria: str
+    raw: std.bytes.Bytes
+    fallback: str
 }
 
-pub fn interact_on_tag(mut c: bloodstream.engine.StreamConverter, data: [u8], scan: bloodstream.engine.TagScan) {
-    if scan.name_to == scan.name_from { return }
-    if scan.closing {
-        if c.interact_is_open() {
-            interact_flush(mut c)
+@derive(Copy)
+struct Kid {
+    key: u64
+    count: u64
+}
+
+struct Node {
+    key: u64
+    /// `div:nth-of-type(2)`, or `#id` when the element has one.
+    step: str
+    rooted: bool
+    item: u64
+    label: u64
+    kids: Vec<Kid>
+}
+
+struct Label {
+    target: str
+    raw: std.bytes.Bytes
+    first_item: u64
+}
+
+struct Map_ {
+    items: Vec<Item>
+    labels: Vec<Label>
+    nodes: Vec<Node>
+}
+
+/// Convert `html` to the interactive element map.
+@overflow(wrap)
+pub fn interact_map(html: [u8]) -> str {
+    let m = Map_ { items: [], labels: [], nodes: [] }
+    m.nodes.push(new_node(0, "", true))
+    let n = html.len()
+    let i: u64 = 0
+    while i < n {
+        if html[i] != '<' {
+            let end = std.bytes.find_byte(html, i, n, '<')
+            add_text(mut m, html[i..end])
+            i = end
+            continue
         }
-        return
+        let b: u8 = if i + 1 < n { html[i + 1] } else { 0 }
+        if b == '!' || b == '?' {
+            let end = bloodstream.engine.markup_end(html, i)
+            if end == 0 { break }
+            i = end
+            continue
+        }
+        let closing = b == '/'
+        let at = if closing { i + 2 } else { i + 1 }
+        if at >= n || !bloodstream.engine.is_letter(html[at]) {
+            add_text(mut m, "<")
+            i += 1
+            continue
+        }
+        let tag = bloodstream.engine.tag_name(html, at)
+        let end = bloodstream.engine.tag_end(html, tag.end)
+        if end == 0 { break }
+        if closing {
+            close_node(mut m, tag.key)
+            i = end
+            continue
+        }
+        i = open_node(mut m, html, at, tag, end)
     }
-    let f = scan.name_from
-    let t = scan.name_to
-    let kind = interact_kind(data, f, t, scan)
-    if kind.is_empty() { return }
-    let sel = stable_selector(data, scan)
-    c.set_interact_open(kind, sel)
-    // void controls flush immediately
-    if bloodstream.engine.is_void_tag(data, f, t) || scan.self_closing {
-        // try value/placeholder/aria-label
-        let label = std.bytes.Bytes.new()
-        if bloodstream.engine.attr_value(data, scan.attr_from, scan.attr_to, "aria-label", mut label) ||
-           bloodstream.engine.attr_value(data, scan.attr_from, scan.attr_to, "placeholder", mut label) ||
-           bloodstream.engine.attr_value(data, scan.attr_from, scan.attr_to, "value", mut label) ||
-           bloodstream.engine.attr_value(data, scan.attr_from, scan.attr_to, "alt", mut label) ||
-           bloodstream.engine.attr_value(data, scan.attr_from, scan.attr_to, "name", mut label) {
-            // label bytes already raw; push via a fake text path is hard, so write now
-            let (k, s, _) = c.take_interact()
-            c.out_push(k)
-            c.out_push(" ")
-            c.out_push(s)
-            c.out_push(" \"")
-            c.out_push(label.into_str_lossy())
-            c.out_push("\"\n")
+    render(m)
+}
+
+priv fn new_node(key: u64, step: str, rooted: bool) -> Node {
+    Node { key, step: step.clone(), rooted, item: NO_ITEM, label: NO_ITEM, kids: [] }
+}
+
+priv fn add_text(mut m: Map_, raw: [u8]) {
+    let i = m.nodes.len()
+    while i > 0 {
+        i -= 1
+        // Option text belongs to the choices, not to the select's label.
+        if m.nodes[i].key == bloodstream.engine.tag_key("option") { return }
+        let item = m.nodes[i].item
+        let label = m.nodes[i].label
+        if item != NO_ITEM { m.items[item].raw.push_bytes(raw) }
+        if label != NO_ITEM { m.labels[label].raw.push_bytes(raw) }
+    }
+}
+
+priv fn close_node(mut m: Map_, key: u64) {
+    let i = m.nodes.len()
+    while i > 1 {
+        i -= 1
+        if m.nodes[i].key == key {
+            m.nodes.truncate(i)
             return
         }
-        interact_flush(mut c)
     }
 }
 
-pub fn interact_flush(mut c: bloodstream.engine.StreamConverter) {
-    if !c.interact_is_open() { return }
-    let (k, s, label) = c.take_interact()
-    let trimmed = collapse_label(label)
-    c.out_push(k)
-    c.out_push(" ")
-    c.out_push(s)
-    if !trimmed.is_empty() {
-        c.out_push(" \"")
-        c.out_push(trimmed)
-        c.out_push("\"")
+/// Apply the end tags HTML implies before `key` opens, so `nth-of-type` matches the browser's DOM.
+priv fn imply_ends(mut m: Map_, tag: bloodstream.engine.TagName) {
+    let k = tag.key
+    let li = bloodstream.engine.tag_key("li")
+    let tr = bloodstream.engine.tag_key("tr")
+    let td = bloodstream.engine.tag_key("td")
+    let th = bloodstream.engine.tag_key("th")
+    let table = bloodstream.engine.tag_key("table")
+    let option = bloodstream.engine.tag_key("option")
+    let p = bloodstream.engine.tag_key("p")
+    let dt = bloodstream.engine.tag_key("dt")
+    let dd = bloodstream.engine.tag_key("dd")
+    let i = m.nodes.len()
+    while i > 1 {
+        i -= 1
+        let open = m.nodes[i].key
+        let ends = (k == li && open == li) || (k == option && open == option) ||
+            ((k == dt || k == dd) && (open == dt || open == dd)) ||
+            ((k == td || k == th || k == tr) && (open == td || open == th)) || (k == tr && open == tr) ||
+            (open == p && is_paragraph_end(tag.id))
+        if ends {
+            m.nodes.truncate(i)
+            if k == tr && open != tr { continue }
+            return
+        }
+        if open == table || (k == li && is_list(open)) || (open != td && open != th && open != p && k == p) { return }
+        if k != li && k != td && k != th && k != tr && k != dt && k != dd && !is_paragraph_end(tag.id) { return }
+        if (k == td || k == th) && open == tr { return }
+        if is_paragraph_end(tag.id) && k != li && k != dt && k != dd && m.nodes[i].item == NO_ITEM && is_container(open) { return }
     }
-    c.out_push("\n")
 }
 
-priv fn interact_kind(data: [u8], from: u64, to: u64, scan: bloodstream.engine.TagScan) -> str {
-    if std.bytes.eq_ignore_ascii_case(data, from, to, "button") { return "button" }
-    if std.bytes.eq_ignore_ascii_case(data, from, to, "a") { return "a" }
-    if std.bytes.eq_ignore_ascii_case(data, from, to, "input") { return "input" }
-    if std.bytes.eq_ignore_ascii_case(data, from, to, "select") { return "select" }
-    if std.bytes.eq_ignore_ascii_case(data, from, to, "textarea") { return "textarea" }
-    let role = std.bytes.Bytes.new()
-    if bloodstream.engine.attr_value(data, scan.attr_from, scan.attr_to, "role", mut role) {
-        if std.bytes.eq_ignore_ascii_case(role.view_of(), 0, role.len(), "button") { return "button" }
-        if std.bytes.eq_ignore_ascii_case(role.view_of(), 0, role.len(), "link") { return "a" }
+priv fn is_list(key: u64) -> bool {
+    key == bloodstream.engine.tag_key("ul") || key == bloodstream.engine.tag_key("ol") || key == bloodstream.engine.tag_key("menu")
+}
+
+priv fn is_container(key: u64) -> bool {
+    key == bloodstream.engine.tag_key("div") || key == bloodstream.engine.tag_key("section") || key == bloodstream.engine.tag_key("body")
+}
+
+priv fn is_paragraph_end(id: u8) -> bool {
+    id == bloodstream.engine.T_BLOCK || (id >= bloodstream.engine.T_H1 && id <= bloodstream.engine.T_H6) ||
+    id == bloodstream.engine.T_UL || id == bloodstream.engine.T_OL || id == bloodstream.engine.T_TABLE ||
+    id == bloodstream.engine.T_PRE || id == bloodstream.engine.T_HR || id == bloodstream.engine.T_BLOCKQUOTE || id == bloodstream.engine.T_MAIN
+}
+
+priv fn attr(html: [u8], tag: bloodstream.engine.TagName, to: u64, name: str) -> str {
+    let .Some(r) = bloodstream.engine.find_attr(html, tag.end, to, name) else { return "" }
+    bloodstream.engine.attr_text(html[r.0..r.1])
+}
+
+/// Open an element and return where scanning continues.
+priv fn open_node(mut m: Map_, html: [u8], at: u64, tag: bloodstream.engine.TagName, end: u64) -> u64 {
+    let to = end - 1
+    let id = tag.id
+    if id == bloodstream.engine.T_RAW || id == bloodstream.engine.T_TITLE || id == bloodstream.engine.T_DROP {
+        let _ = bump(mut m, tag.key)
+        if html[to - 1] == '/' { return end }
+        return bloodstream.engine.find_raw_close(html, end, tag.key)
     }
+    imply_ends(mut m, tag)
+    let tbody = bloodstream.engine.tag_key("tbody")
+    if tag.key == bloodstream.engine.tag_key("tr") && m.nodes[m.nodes.len() - 1].key == bloodstream.engine.tag_key("table") {
+        // Browsers insert the missing <tbody>.
+        let nth = bump(mut m, tbody)
+        m.nodes.push(new_node(tbody, "tbody:nth-of-type(${nth})", false))
+    }
+    let name = std.text.ascii_lower_str(std.text.from_utf8_lossy(html[at..tag.end]))
+    let nth = bump(mut m, tag.key)
+    let elem_id = attr(html, tag, to, "id")
+    let single = name == "html" || name == "body"
+    let step = if !elem_id.is_empty() { id_selector(elem_id) } else if single { name.clone() } else { "${name}:nth-of-type(${nth})" }
+    let node = new_node(tag.key, step, !elem_id.is_empty())
+    let kind = item_kind(html, tag, to, name)
+    if !kind.is_empty() {
+        node.item = m.items.len()
+        m.items.push(new_item(m, html, tag, to, name, kind, elem_id, step))
+    }
+    if name == "label" {
+        node.label = m.labels.len()
+        m.labels.push(Label { target: attr(html, tag, to, "for"), raw: std.bytes.Bytes.new(), first_item: m.items.len() })
+    }
+    if id == bloodstream.engine.T_IMG {
+        add_text(mut m, " ")
+        if bloodstream.engine.find_attr(html, tag.end, to, "alt") is .Some(r) { add_text(mut m, html[r.0..r.1]) }
+        add_text(mut m, " ")
+    }
+    if bloodstream.engine.is_void(id) { return end }
+    if m.nodes.len() < 1024 { m.nodes.push(node) }
+    if id == bloodstream.engine.T_TEXTAREA { return bloodstream.engine.find_raw_close(html, end, tag.key) }
+    end
+}
+
+/// Count a child of the innermost open element and return its position among same-named siblings.
+priv fn bump(mut m: Map_, key: u64) -> u64 {
+    let top = m.nodes.len() - 1
+    for i in 0..m.nodes[top].kids.len() {
+        if m.nodes[top].kids[i].key == key {
+            m.nodes[top].kids[i].count += 1
+            return m.nodes[top].kids[i].count
+        }
+    }
+    m.nodes[top].kids.push(Kid { key, count: 1 })
+    1
+}
+
+priv fn item_kind(html: [u8], tag: bloodstream.engine.TagName, to: u64, name: str) -> str {
+    if name == "input" {
+        let t = std.text.ascii_lower_str(attr(html, tag, to, "type"))
+        if t == "hidden" { return "" }
+        return if t.is_empty() || t == "text" { "input" } else { "input[type=${t}]" }
+    }
+    if name == "button" || name == "select" || name == "textarea" || name == "summary" { return name.clone() }
+    if name == "a" { return if bloodstream.engine.find_attr(html, tag.end, to, "href") is .Some(_) { "a" } else { "" } }
+    let role = attr(html, tag, to, "role")
+    if role == "button" || role == "link" || role == "checkbox" || role == "radio" || role == "switch" || role == "tab" ||
+        role == "menuitem" || role == "option" || role == "combobox" || role == "textbox" || role == "searchbox" || role == "slider" {
+        return role
+    }
+    if attr(html, tag, to, "contenteditable") == "true" { return "textbox" }
     ""
 }
 
-priv fn stable_selector(data: [u8], scan: bloodstream.engine.TagScan) -> str {
-    let id = std.bytes.Bytes.new()
-    if bloodstream.engine.attr_value(data, scan.attr_from, scan.attr_to, "id", mut id) && id.len() > 0 {
-        let out = "#"
-        out.push(id.into_str_lossy())
-        return out
+priv fn new_item(m: Map_, html: [u8], tag: bloodstream.engine.TagName, to: u64, name: str, kind: str, elem_id: str, step: str) -> Item {
+    let sels: Vec<str> = []
+    if !elem_id.is_empty() { sels.push(id_selector(elem_id)) }
+    for key in ["data-testid", "data-test", "data-cy", "data-qa"] {
+        let v = attr(html, tag, to, key)
+        if !v.is_empty() { sels.push(attr_selector("", key, v)) }
     }
-    let tid = std.bytes.Bytes.new()
-    if bloodstream.engine.attr_value(data, scan.attr_from, scan.attr_to, "data-testid", mut tid) && tid.len() > 0 {
-        let out = "[data-testid=\""
-        out.push(tid.into_str_lossy())
-        out.push("\"]")
-        return out
+    let field = attr(html, tag, to, "name")
+    if !field.is_empty() {
+        let s = attr_selector(name, "name", field)
+        sels.push(s.clone())
+        let v = attr(html, tag, to, "value")
+        if !v.is_empty() { sels.push("${s}${attr_selector("", "value", v)}") }
     }
-    let b = std.bytes.Bytes.new()
-    let i = scan.name_from
-    while i < scan.name_to {
-        b.push_byte(std.text.ascii_lower(data[i]))
-        i += 1
+    let aria = attr(html, tag, to, "aria-label")
+    if !aria.is_empty() { sels.push(attr_selector(name, "aria-label", aria)) }
+    if name == "a" {
+        let href = attr(html, tag, to, "href")
+        if href.len() <= 80 && href.len() > 1 { sels.push(attr_selector(name, "href", href)) }
     }
-    b.into_str_lossy()
+    sels.push(path_to(m, step))
+    let fallback = ""
+    for key in ["placeholder", "title", "alt", "value", "name"] {
+        if fallback.is_empty() { fallback = attr(html, tag, to, key) }
+    }
+    Item { kind: kind.clone(), selectors: sels, id: elem_id.clone(), aria, raw: std.bytes.Bytes.new(), fallback }
 }
 
-priv fn collapse_label(label: str) -> str {
-    let b: [u8] = label
-    let out = std.bytes.Bytes.new()
-    let sp = false
-    let i: u64 = 0
-    while i < b.len() {
-        let ch = b[i]
-        if bloodstream.engine.is_space(ch) { sp = true }
-        else {
-            if sp && out.len() > 0 { out.push_byte(' ') }
-            sp = false
-            out.push_byte(ch)
+/// Exact child path from the nearest ancestor with an id, or from the document root.
+priv fn path_to(m: Map_, step: str) -> str {
+    let i = m.nodes.len()
+    let from: u64 = 1
+    while i > 1 {
+        i -= 1
+        if m.nodes[i].rooted {
+            from = i
+            break
         }
-        i += 1
+    }
+    let out = std.bytes.Bytes.new()
+    for k in from..m.nodes.len() {
+        if m.nodes[k].step == "html" { continue }
+        out.push_str(m.nodes[k].step)
+        out.push_str(" > ")
+    }
+    out.push_str(step)
+    out.into_str_lossy()
+}
+
+/// `#id`, or an attribute selector when the id is not a plain CSS identifier.
+priv fn id_selector(id: str) -> str {
+    let b: [u8] = id
+    let plain = bloodstream.engine.is_letter(b[0]) || b[0] == '_'
+    for c in b { if !(bloodstream.engine.is_alnum(c) || c == '-' || c == '_') { plain = false } }
+    if plain { "#${id}" } else { attr_selector("", "id", id) }
+}
+
+priv fn attr_selector(name: str, key: str, value: str) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str(name)
+    out.push_byte('[')
+    out.push_str(key)
+    out.push_str("=\"")
+    let b: [u8] = value
+    for c in b {
+        if c == '"' || c == '\\' { out.push_byte('\\') }
+        out.push_byte(c)
+    }
+    out.push_str("\"]")
+    out.into_str_lossy()
+}
+
+priv fn render(m: Map_) -> str {
+    let seen: Map<str, u64> = Map.new()
+    for item in m.items {
+        for s in item.selectors { seen.insert(s.clone(), (seen.lookup(s) ?? 0) + 1) }
+    }
+    let by_id: Map<str, str> = Map.new()
+    let wrapped: Map<u64, str> = Map.new()
+    for l in m.labels {
+        let text = bloodstream.engine.attr_text(l.raw.view_of())
+        if text.is_empty() { continue }
+        if l.target.is_empty() { wrapped.insert(l.first_item, text) } else { by_id.insert(l.target.clone(), text) }
+    }
+    let out = std.bytes.Bytes.new()
+    for i in 0..m.items.len() {
+        let item = m.items[i].clone()
+        out.push_str(item.kind)
+        out.push_byte(' ')
+        let pick = item.selectors[item.selectors.len() - 1].clone()
+        for s in item.selectors {
+            if (seen.lookup(s) ?? 0) == 1 {
+                pick = s.clone()
+                break
+            }
+        }
+        out.push_str(pick)
+        let label = item.aria.clone()
+        if label.is_empty() { label = bloodstream.engine.attr_text(item.raw.view_of()) }
+        if label.is_empty() && !item.id.is_empty() { label = by_id.lookup(item.id) ?? "" }
+        if label.is_empty() { label = wrapped.lookup(i) ?? "" }
+        if label.is_empty() { label = item.fallback.clone() }
+        if !label.is_empty() {
+            out.push_byte(' ')
+            push_json_string(mut out, shorten(label))
+        }
+        out.push_byte('\n')
     }
     out.into_str_lossy()
+}
+
+priv fn shorten(s: str) -> str {
+    if s.len() <= LABEL_MAX { return s.clone() }
+    "${s[..s.floor_char_boundary(LABEL_MAX)].trim()}…"
 }

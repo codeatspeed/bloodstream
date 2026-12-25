@@ -1,74 +1,212 @@
 namespace bloodstream
 
-/// Heading-aware Markdown splitter. `max_tokens` is an approximate o200k-style budget
-/// (about 4 characters per token, with punctuation as its own token). Code fences and
-/// tables stay intact even when they exceed the budget.
+/// A piece of Markdown that is kept whole while packing: `md[from..to]`.
+@derive(Copy)
+struct Unit {
+    from: u64
+    to: u64
+    tokens: u64
+    heading: bool
+}
+
+/// Split Markdown into chunks of at most `max_tokens` (estimated `o200k_base` tokens). Breaks
+/// prefer headings, then block boundaries, then lines, then words. Fenced code and tables are
+/// never cut, so one that is larger than the budget becomes a chunk of its own.
 pub fn split_markdown(md: str, max_tokens: u64) -> Vec<str> {
-    let budget = if max_tokens == 0 { 1 } else { max_tokens }
-    let lines = md.lines()
+    let budget = std.num.max(max_tokens, 1)
+    let units = scan_units(md, budget)
     let chunks: Vec<str> = []
-    let cur = std.bytes.Bytes.new()
-    let cur_tokens: u64 = 0
-    let in_fence = false
-    let in_table = false
-    for line in lines {
-        let fence = line.starts_with("```")
-        let table = line.starts_with("|")
-        let heading = line.starts_with("#")
-        let line_tokens = estimate_tokens(line) + 1
-        let would = cur_tokens + line_tokens
-        let boundary = heading && !in_fence && !in_table && cur.len() > 0
-        if !in_fence && !in_table && cur.len() > 0 && (would > budget || (boundary && cur_tokens * 2 > budget)) {
-            chunks.push(finish_chunk(mut cur))
-            cur_tokens = 0
+    let first: u64 = 0
+    let used: u64 = 0
+    for i in 0..units.len() {
+        let u = units[i]
+        // A heading starts a new chunk once the current one is reasonably full.
+        let over = used + u.tokens > budget || (u.heading && used * 2 >= budget)
+        if i > first && over {
+            // Never leave headings stranded at the end of a chunk.
+            let cut = i
+            while cut > first && units[cut - 1].heading { cut -= 1 }
+            let carried: u64 = 0
+            for k in cut..i { carried += units[k].tokens }
+            if cut == first || carried + u.tokens > budget && !u.heading && u.tokens <= budget {
+                cut = i
+                carried = 0
+            }
+            push_chunk(mut chunks, md, units[first].from, units[cut - 1].to)
+            first = cut
+            used = carried
         }
-        if cur.len() > 0 { cur.push_byte('\n') }
-        cur.push_str(line)
-        cur_tokens += line_tokens
-        if fence { in_fence = !in_fence }
-        in_table = table && !in_fence
-        if !in_fence && !in_table && cur_tokens >= budget && !heading {
-            // keep going until a safe boundary if we are inside a paragraph; flush on blank line
-        }
-        if line.is_empty() && !in_fence && !in_table && cur_tokens >= budget {
-            chunks.push(finish_chunk(mut cur))
-            cur_tokens = 0
-        }
+        used += u.tokens
     }
-    if cur.len() > 0 { chunks.push(finish_chunk(mut cur)) }
+    if first < units.len() { push_chunk(mut chunks, md, units[first].from, units[units.len() - 1].to) }
     chunks
 }
 
-priv fn finish_chunk(mut cur: std.bytes.Bytes) -> str {
-    let s = cur.into_str_lossy()
-    cur = std.bytes.Bytes.new()
-    let out = s.clone()
-    if !out.ends_with("\n") { out.push("\n") }
-    out
+priv fn push_chunk(mut chunks: Vec<str>, md: str, from: u64, to: u64) {
+    let s = md[from..to].trim_end()
+    if s.trim().is_empty() { return }
+    s.push("\n")
+    chunks.push(s)
 }
 
-pub fn estimate_tokens(s: str) -> u64 {
-    let b: [u8] = s
-    if b.len() == 0 { return 0 }
-    let tokens: u64 = 0
-    let in_word = false
+/// Offset past the quote markers and indentation that start the line at `from`.
+@overflow(wrap)
+priv fn line_body(b: [u8], from: u64, to: u64) -> u64 {
+    let i = from
+    while i < to && (b[i] == ' ' || b[i] == '>') { i += 1 }
+    i
+}
+
+@overflow(wrap)
+priv fn tick_run(b: [u8], from: u64, to: u64) -> u64 {
+    let i = from
+    while i < to && b[i] == '`' { i += 1 }
+    i - from
+}
+
+priv fn line_end(b: [u8], from: u64) -> u64 { std.bytes.find_byte(b, from, b.len(), '\n') }
+
+@overflow(wrap)
+priv fn scan_units(md: str, budget: u64) -> Vec<Unit> {
+    let b: [u8] = md
+    let n = b.len()
+    let units: Vec<Unit> = []
+    let i: u64 = 0
+    while i < n {
+        let end = line_end(b, i)
+        let at = line_body(b, i, end)
+        let next = std.num.min(end + 1, n)
+        if at >= end {
+            // Blank lines belong to the unit before them.
+            if units.len() > 0 { units[units.len() - 1].to = next }
+            i = next
+            continue
+        }
+        let ticks = tick_run(b, at, end)
+        // A fence can also follow a list marker: "- ```js".
+        if ticks < 3 {
+            let mark = list_marker_end(b, at, end)
+            if mark > at { ticks = tick_run(b, mark, end) }
+        }
+        if ticks >= 3 {
+            let stop = next
+            while stop < n {
+                let e = line_end(b, stop)
+                let a = line_body(b, stop, e)
+                stop = std.num.min(e + 1, n)
+                if tick_run(b, a, e) >= ticks && a + tick_run(b, a, e) == e { break }
+            }
+            push_unit(mut units, b, i, stop, false)
+            i = stop
+            continue
+        }
+        if b[at] == '|' {
+            let stop = next
+            while stop < n {
+                let e = line_end(b, stop)
+                let a = line_body(b, stop, e)
+                if a >= e || b[a] != '|' { break }
+                stop = std.num.min(e + 1, n)
+            }
+            push_unit(mut units, b, i, stop, false)
+            i = stop
+            continue
+        }
+        if estimate_tokens(b[i..next]) <= budget {
+            push_unit(mut units, b, i, next, b[at] == '#')
+        } else {
+            split_line(mut units, b, i, next, budget)
+        }
+        i = next
+    }
+    units
+}
+
+@overflow(wrap)
+priv fn list_marker_end(b: [u8], from: u64, to: u64) -> u64 {
+    let i = from
+    if i < to && b[i] == '-' { i += 1 } else {
+        while i < to && b[i] >= '0' && b[i] <= '9' { i += 1 }
+        if i == from || i >= to || b[i] != '.' { return from }
+        i += 1
+    }
+    if i < to && b[i] == ' ' { i + 1 } else { from }
+}
+
+priv fn push_unit(mut units: Vec<Unit>, b: [u8], from: u64, to: u64, heading: bool) {
+    units.push(Unit { from, to, tokens: estimate_tokens(b[from..to]), heading })
+}
+
+/// Cut one overlong line after sentences where possible, else after words, else anywhere.
+@overflow(wrap)
+priv fn split_line(mut units: Vec<Unit>, b: [u8], from: u64, to: u64, budget: u64) {
+    let start = from
+    while start < to {
+        if estimate_tokens(b[start..to]) <= budget {
+            push_unit(mut units, b, start, to, false)
+            return
+        }
+        // Largest prefix that fits, by bisection on byte offsets.
+        let lo = start
+        let hi = to
+        while hi - lo > 1 {
+            let mid = lo + (hi - lo) / 2
+            if estimate_tokens(b[start..mid]) <= budget { lo = mid } else { hi = mid }
+        }
+        let cut = std.num.max(lo, start + 1)
+        let word: u64 = 0
+        let sentence: u64 = 0
+        let k = cut
+        while k > start + 1 {
+            k -= 1
+            if b[k] != ' ' { continue }
+            if word == 0 { word = k + 1 }
+            if b[k - 1] == '.' || b[k - 1] == '!' || b[k - 1] == '?' {
+                sentence = k + 1
+                break
+            }
+        }
+        if sentence > start + (cut - start) / 2 { cut = sentence } else if word > start { cut = word }
+        while cut < to && (b[cut] & 0xC0) == 0x80 { cut += 1 }
+        push_unit(mut units, b, start, cut, false)
+        start = cut
+    }
+}
+
+/// Estimate `o200k_base` tokens without the vocabulary. Tuned to err slightly high, so chunks
+/// stay inside the budget (`bench/split.mjs` checks this against the real tokenizer).
+@overflow(wrap)
+pub fn estimate_tokens(b: [u8]) -> u64 {
+    // Counted in quarter tokens.
+    let q: u64 = 0
     let i: u64 = 0
     while i < b.len() {
         let c = b[i]
-        let word = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c >= 0x80
-        if word {
-            if !in_word { tokens += 1; in_word = true }
+        let from = i
+        if bloodstream.engine.is_letter(c) {
+            while i < b.len() && bloodstream.engine.is_letter(b[i]) { i += 1 }
+            let n = i - from
+            q += if n <= 6 { 4 } else { 4 + (n - 6) }
+        } else if c >= '0' && c <= '9' {
+            while i < b.len() && b[i] >= '0' && b[i] <= '9' { i += 1 }
+            q += 4 * ((i - from + 2) / 3)
+        } else if c >= 128 {
+            // Counted per character, by lead byte.
+            i += 1
+            if c >= 0xE0 { q += 5 } else if c >= 0xC0 { q += 3 }
+        } else if c == ' ' {
+            i += 1
+            // A single space joins the next word; runs cost one more.
+            if i < b.len() && b[i] == ' ' {
+                while i < b.len() && b[i] == ' ' { i += 1 }
+                q += 4
+            }
         } else {
-            in_word = false
-            if c != ' ' && c != '\n' && c != '\t' && c != '\r' { tokens += 1 }
+            while i < b.len() && b[i] == c { i += 1 }
+            q += if c == '\n' { 3 } else { 3 + (i - from) / 2 }
         }
-        i += 1
     }
-    // Blend with char/4 so long tokens still count.
-    let by_len = (b.len() + 3) / 4
-    if by_len > tokens { by_len } else { tokens }
+    (q + 3) / 4
 }
 
-pub fn join_chunks(chunks: Vec<str>) -> str {
-    std.text.join(chunks, "\n---\n")
-}
+pub fn join_chunks(chunks: Vec<str>) -> str { std.text.join(chunks, "\n<!-- chunk -->\n\n") }

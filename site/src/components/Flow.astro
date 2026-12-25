@@ -1,0 +1,71 @@
+---
+// One benchmark page as a vessel, drawn to scale: its height is the page's bytes. Each kind of markup
+// leaves through a branch as thick as its share, and what is left is the Markdown. The writing inside
+// is the page's own source.
+import flow from "../data/flow.json";
+
+const kb = (n: number) => `${Math.round(n / 1000)} KB`;
+interface Size { name: string; w: number; h: number; tube: number; top: number; bend: number; gap: number; first: number; font: number; label: number }
+const sizes: Size[] = [
+  { name: "wide", w: 1440, h: 480, tube: 300, top: 16, bend: 26, gap: 92, first: 380, font: 9.5, label: 21 },
+  { name: "tall", w: 440, h: 420, tube: 190, top: 12, bend: 12, gap: 46, first: 30, font: 7.5, label: 12.5 },
+];
+
+function draw(s: Size) {
+  const scale = s.tube / flow.html, kept = flow.markdown * scale;
+  // From the top: the Markdown, then what is dropped. The lowest leaves first.
+  let y = s.top + kept;
+  const bands = flow.dropped.map((d) => { const at = { ...d, y, h: d.bytes * scale }; y += at.h; return at; });
+  let x = s.first;
+  const out = bands.toReversed().map((b) => {
+    const left = x + s.bend, right = left + b.h, turn = b.y + b.h + s.bend;
+    x = right + s.gap - s.bend;
+    const path = `M0 ${b.y}H${left - s.bend}A${b.h + s.bend} ${b.h + s.bend} 0 0 1 ${right} ${turn}V${s.h}H${left}V${turn}A${s.bend} ${s.bend} 0 0 0 ${left - s.bend} ${b.y + b.h}H0Z`;
+    const line = s.font * 1.28, chars = Math.ceil(right / (s.font * 0.58)), rows = Math.ceil((s.h - b.y) / line);
+    const across = Math.floor(b.h / line) + 1;
+    const lines = Array.from({ length: Math.min(rows, across) }, (_, i) => ({ y: b.y + line * (i + 0.8), text: b.text.slice(i * chars, (i + 1) * chars) })).filter((l) => l.text);
+    return { ...b, path, left, right, lines };
+  });
+  return { ...s, kept, out, end: x };
+}
+const drawings = sizes.map(draw);
+---
+<figure>
+  {drawings.map((d) => (
+    <svg class={d.name} viewBox={`0 0 ${d.w} ${d.h}`} role="img" aria-label={`Of ${kb(flow.html)} of HTML, ${flow.dropped.map((x) => `${kb(x.bytes)} are ${x.name.toLowerCase()}`).join(", ")}. ${kb(flow.markdown)} of Markdown remain.`}>
+      <defs>
+        <linearGradient id={`${d.name}-turn`} gradientUnits="userSpaceOnUse" x1={d.first} x2={d.end} y1="0" y2="0"><stop offset="0" stop-color="var(--vein)" /><stop offset="1" stop-color="var(--blood)" /></linearGradient>
+        <linearGradient id={`${d.name}-fade`} x1="0" x2="0" y1="0" y2="1"><stop offset="0.72" stop-color="#fff" /><stop offset="1" stop-color="#fff" stop-opacity="0" /></linearGradient>
+        <mask id={`${d.name}-mask`}><rect width={d.w} height={d.h} fill={`url(#${d.name}-fade)`} /></mask>
+        {d.out.map((b, i) => <clipPath id={`${d.name}-${i}`}><path d={b.path} /></clipPath>)}
+        <clipPath id={`${d.name}-kept`}><rect y={d.top} width={d.w} height={d.kept} /></clipPath>
+      </defs>
+      <g mask={`url(#${d.name}-mask)`}>
+        {d.out.map((b, i) => (
+          <g>
+            <path d={b.path} fill="var(--vein)" fill-opacity={0.98 - i * 0.13} stroke="var(--paper)" stroke-width="1.5" />
+            <g clip-path={`url(#${d.name}-${i})`} class="source" font-size={d.font}>{b.lines.map((l) => <text x="4" y={l.y}>{l.text}</text>)}</g>
+          </g>
+        ))}
+      </g>
+      <rect y={d.top} width={d.w} height={d.kept} fill={`url(#${d.name}-turn)`} />
+      <g clip-path={`url(#${d.name}-kept)`} class="kept" font-size={d.kept * 0.66}><text x="6" y={d.top + d.kept * 0.73}>{flow.text.slice(0, 400)}</text></g>
+      {d.out.map((b) => <text class="label" x={b.right + d.label * 0.45} y={d.h - d.label * 2.6} font-size={d.label}><tspan>{kb(b.bytes)}</tspan><tspan x={b.right + d.label * 0.45} dy="1.15em" class="of">{b.name}</tspan></text>)}
+    </svg>
+  ))}
+  <figcaption class="wrap"><slot /></figcaption>
+</figure>
+
+<style>
+  figure { margin: 0; overflow: hidden; }
+  svg { display: block; width: 100%; height: auto; }
+  .tall { display: none; }
+  text { font-family: var(--mono); white-space: pre; }
+  .source { fill: var(--on-vein); fill-opacity: 0.42; }
+  .kept { fill: #fff; }
+  :global([data-theme="dark"]) .kept { fill: #0b1122; }
+  .label { font-family: "Archivo Variable", sans-serif; font-weight: 720; font-stretch: 76%; fill: var(--ink); }
+  .of { font-weight: 480; font-stretch: 88%; fill: var(--soft); font-size: 0.8em; }
+  figcaption { padding-top: 1rem; color: var(--soft); }
+  @media (max-width: 48rem) { .wide { display: none; } .tall { display: block; } }
+</style>

@@ -1,306 +1,327 @@
 namespace bloodstream.engine
 
-/// Result of scanning one tag starting at `<`.
-pub struct TagScan {
-    pub ok: bool
-    pub closing: bool
-    pub self_closing: bool
-    pub name_from: u64
-    pub name_to: u64
-    pub after: u64
-    pub attr_from: u64
-    pub attr_to: u64
+/// A tag name read from the input: a case-folded packed key, its table id, and where it ends.
+@derive(Copy)
+pub struct TagName {
+    pub key: u64
+    pub id: u8
+    pub end: u64
 }
 
-pub fn is_space(b: u8) -> bool {
-    b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\x0c'
+@inline
+pub fn is_space(b: u8) -> bool { (CLS[b.to_u64()] & 16) != 0 }
+
+@inline
+pub fn is_letter(b: u8) -> bool {
+    let l = b | 32
+    l >= 'a' && l <= 'z'
 }
 
-pub fn is_name_char(b: u8) -> bool {
-    (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == ':'
-}
+@inline
+pub fn is_alnum(b: u8) -> bool { is_letter(b) || (b >= '0' && b <= '9') }
 
-/// Find the next `<` or `&` from `from`, using 32-byte SIMD when possible.
-pub fn find_special(buf: [u8], from: u64, to: u64) -> u64 {
+/// Read the tag name starting at `from`. Names over eight bytes keep their last eight and set
+/// the top bit (see `scripts/gen-tables.mjs`).
+@inline
+@overflow(wrap)
+pub fn tag_name(data: [u8], from: u64) -> TagName {
+    let key: u64 = 0
     let i = from
-    while i + 32 <= to {
-        let block = std.simd.u8x32.load_slice(buf, i)
-        let lt = block == std.simd.u8x32.splat('<')
-        let amp = block == std.simd.u8x32.splat('&')
-        let mask = lt.bitmask() | amp.bitmask()
-        if mask != 0 {
-            let bit: u64 = 0
-            while bit < 32 {
-                if (mask & (1u32 << bit.to_u32())) != 0 { return i + bit }
-                bit += 1
-            }
-        }
-        i += 32
-    }
-    while i < to {
-        let b = buf[i]
-        if b == '<' || b == '&' { return i }
+    while i < data.len() {
+        let b = data[i]
+        if (CLS[b.to_u64()] & 8) != 0 { break }
+        let up = b >= 'A' && b <= 'Z'
+        let low = if up { b | 32 } else { b }
+        key = (key << 8) | low.to_u64()
         i += 1
     }
-    to
+    if i - from > 8 { key = key | 0x8000000000000000 }
+    let h = (key * TAG_MUL) >> 56
+    TagName { key, id: if TAG_KEYS[h] == key { TAG_IDS[h] } else { 0 }, end: i }
 }
 
-/// How many trailing bytes of `buf[from..to]` must be held back because a tag or entity
-/// may continue in the next chunk. `eof` disables hold-back.
-pub fn holdback(buf: [u8], from: u64, to: u64, eof: bool) -> u64 {
-    if eof || to <= from { return 0 }
-    // Incomplete UTF-8 tail
-    let utf = utf8_holdback(buf, from, to)
-    // Incomplete entity
-    let j = to
-    while j > from && to - j < 34 {
-        j -= 1
-        if buf[j] == '&' {
-            let k = j + 1
-            let closed = false
-            while k < to {
-                if buf[k] == ';' || is_space(buf[k]) || buf[k] == '<' { closed = true; break }
-                k += 1
-            }
-            if !closed {
-                let h = to - j
-                return if h > utf { h } else { utf }
-            }
-            break
-        }
-        if buf[j] == '<' { break }
-    }
-    // Incomplete tag
-    let t = to
-    while t > from && to - t < 4096 {
-        t -= 1
-        if buf[t] == '<' {
-            let k = t + 1
-            let closed = false
-            while k < to {
-                if buf[k] == '>' { closed = true; break }
-                k += 1
-            }
-            if !closed {
-                let h = to - t
-                return if h > utf { h } else { utf }
-            }
-            break
-        }
-        if buf[t] == '>' { break }
-    }
-    utf
+/// Key of a tag name given as text, for selectors.
+pub fn tag_key(name: str) -> u64 { tag_name(name, 0).key }
+
+/// Offset just past the `>` that ends the tag whose attributes start at `from`, honouring
+/// quoted values. Returns 0 when the tag does not end inside `data`.
+@inline
+@overflow(wrap)
+pub fn tag_end(data: [u8], from: u64) -> u64 {
+    let n = data.len()
+    if from < n && data[from] == '>' { return from + 1 }
+    tag_end_attrs(data, from)
 }
 
-priv fn utf8_holdback(buf: [u8], from: u64, to: u64) -> u64 {
-    if to <= from { return 0 }
-    let n: u64 = 0
-    let i = to
-    while i > from && n < 3 {
-        i -= 1
-        n += 1
-        let b = buf[i]
-        if b < 0x80 { return 0 }
-        if b >= 0xC0 {
-            let need: u64 = 1
-            if b >= 0xF0 { need = 4 }
-            else if b >= 0xE0 { need = 3 }
-            else { need = 2 }
-            if n < need { return n }
-            return 0
+@overflow(wrap)
+priv fn tag_end_attrs(data: [u8], from: u64) -> u64 {
+    let n = data.len()
+    let i = from
+    while i < n {
+        let b = data[i]
+        if (CLS[b.to_u64()] & 32) == 0 {
+            i += 1
+            continue
         }
+        if b == '>' { return i + 1 }
+        // A quote opens a value only right after `=`; a stray one is part of a name.
+        if i == from || (data[i - 1] != '=' && !after_equals(data, from, i)) {
+            i += 1
+            continue
+        }
+        i = std.bytes.find_byte(data, i + 1, n, b) + 1
     }
     0
 }
 
-/// Scan a tag at `lt` pointing at `<`. If the tag is incomplete and `eof` is false, `ok` is false
-/// and `after` stays at `lt`.
-pub fn scan_tag(buf: [u8], lt: u64, limit: u64, eof: bool) -> TagScan {
-    let fail = TagScan {
-        ok: false
-        closing: false
-        self_closing: false
-        name_from: 0
-        name_to: 0
-        after: lt
-        attr_from: 0
-        attr_to: 0
-    }
-    if lt >= limit || buf[lt] != '<' { return fail }
-    let i = lt + 1
-    if i >= limit {
-        if eof { return TagScan { ok: true, closing: false, self_closing: false, name_from: lt, name_to: lt, after: limit, attr_from: 0, attr_to: 0 } }
-        return fail
-    }
-
-    // Comment
-    if i + 2 < limit && buf[i] == '!' && buf[i + 1] == '-' && buf[i + 2] == '-' {
-        let k = i + 3
-        while k + 2 < limit {
-            if buf[k] == '-' && buf[k + 1] == '-' && buf[k + 2] == '>' {
-                return TagScan { ok: true, closing: false, self_closing: true, name_from: lt, name_to: lt, after: k + 3, attr_from: 0, attr_to: 0 }
-            }
-            k += 1
-        }
-        if eof {
-            return TagScan { ok: true, closing: false, self_closing: true, name_from: lt, name_to: lt, after: limit, attr_from: 0, attr_to: 0 }
-        }
-        return fail
-    }
-
-    // CDATA or doctype / declaration
-    if buf[i] == '!' {
-        if i + 7 < limit && buf[i + 1] == '[' {
-            // <![CDATA[ ... ]]>
-            let payload = i
-            while payload < limit && buf[payload] != '[' { payload += 1 }
-            if payload < limit { payload += 1 }
-            let k = payload
-            while k + 2 < limit {
-                if buf[k] == ']' && buf[k + 1] == ']' && buf[k + 2] == '>' {
-                    return TagScan { ok: true, closing: false, self_closing: true, name_from: lt, name_to: lt, after: k + 3, attr_from: payload, attr_to: k }
-                }
-                k += 1
-            }
-            if eof {
-                return TagScan { ok: true, closing: false, self_closing: true, name_from: lt, name_to: lt, after: limit, attr_from: payload, attr_to: limit }
-            }
-            return fail
-        }
-        let k = i + 1
-        while k < limit && buf[k] != '>' { k += 1 }
-        if k >= limit && !eof { return fail }
-        let after = if k < limit { k + 1 } else { limit }
-        return TagScan { ok: true, closing: false, self_closing: true, name_from: lt, name_to: lt, after, attr_from: 0, attr_to: 0 }
-    }
-
-    // Processing instruction
-    if buf[i] == '?' {
-        let k = i + 1
-        while k + 1 < limit {
-            if buf[k] == '?' && buf[k + 1] == '>' {
-                return TagScan { ok: true, closing: false, self_closing: true, name_from: lt, name_to: lt, after: k + 2, attr_from: 0, attr_to: 0 }
-            }
-            k += 1
-        }
-        if eof {
-            return TagScan { ok: true, closing: false, self_closing: true, name_from: lt, name_to: lt, after: limit, attr_from: 0, attr_to: 0 }
-        }
-        return fail
-    }
-
-    let closing = buf[i] == '/'
-    if closing { i += 1 }
-    if i >= limit {
-        if eof { return TagScan { ok: true, closing, self_closing: false, name_from: lt, name_to: lt, after: limit, attr_from: 0, attr_to: 0 } }
-        return fail
-    }
-    if !is_name_char(buf[i]) {
-        // Treat as text '<'
-        return TagScan { ok: true, closing: false, self_closing: false, name_from: lt, name_to: lt, after: lt, attr_from: 0, attr_to: 0 }
-    }
-    let name_from = i
-    while i < limit && is_name_char(buf[i]) { i += 1 }
-    let name_to = i
-    let attr_from = i
-    // Scan until '>' respecting quotes
-    let quote: u8 = 0
-    while i < limit {
-        let b = buf[i]
-        if quote != 0 {
-            if b == quote { quote = 0 }
-        } else if b == '"' || b == '\'' {
-            quote = b
-        } else if b == '>' {
-            break
-        }
-        i += 1
-    }
-    if i >= limit && !eof { return fail }
-    let attr_to = i
-    let after = if i < limit { i + 1 } else { limit }
-    let self_closing = attr_to > attr_from && buf[attr_to - 1] == '/'
-    TagScan { ok: true, closing, self_closing, name_from, name_to, after, attr_from, attr_to }
-}
-
-/// Read attribute `want` from the attribute slice. Writes the raw value into `out`.
-pub fn attr_value(buf: [u8], from: u64, to: u64, want: str, mut out: std.bytes.Bytes) -> bool {
-    out.clear()
-    let i = from
-    while i < to {
-        while i < to && (is_space(buf[i]) || buf[i] == '/') { i += 1 }
-        if i >= to { break }
-        let name_from = i
-        while i < to && !is_space(buf[i]) && buf[i] != '=' && buf[i] != '/' && buf[i] != '>' { i += 1 }
-        let name_to = i
-        while i < to && is_space(buf[i]) { i += 1 }
-        let has_eq = i < to && buf[i] == '='
-        if has_eq {
-            i += 1
-            while i < to && is_space(buf[i]) { i += 1 }
-        }
-        let val_from = i
-        let val_to = i
-        if has_eq && i < to && (buf[i] == '"' || buf[i] == '\'') {
-            let q = buf[i]
-            i += 1
-            val_from = i
-            while i < to && buf[i] != q { i += 1 }
-            val_to = i
-            if i < to { i += 1 }
-        } else if has_eq {
-            val_from = i
-            while i < to && !is_space(buf[i]) && buf[i] != '>' { i += 1 }
-            val_to = i
-        }
-        if std.bytes.eq_ignore_ascii_case(buf, name_from, name_to, want) {
-            if has_eq { out.push_bytes(buf[val_from..val_to]) }
-            return true
-        }
+@inline
+@overflow(wrap)
+priv fn after_equals(data: [u8], from: u64, at: u64) -> bool {
+    let i = at
+    while i > from {
+        i -= 1
+        let b = data[i]
+        if b == '=' { return true }
+        if !is_space(b) { return false }
     }
     false
 }
 
-pub fn attr_flag(buf: [u8], from: u64, to: u64, want: str) -> bool {
-    let tmp = std.bytes.Bytes.new()
-    attr_value(buf, from, to, want, mut tmp)
+/// One attribute: name `data[name..name_end]`, raw value `data[val..val_end]`.
+@derive(Copy)
+pub struct Attr {
+    pub name: u64
+    pub name_end: u64
+    pub val: u64
+    pub val_end: u64
+    pub next: u64
 }
 
-/// Find a raw-text closer `</name` from `from`. Returns index of `<` or `limit`.
-pub fn find_raw_close(buf: [u8], from: u64, limit: u64, name_buf: [u8], name_from: u64, name_to: u64) -> u64 {
+/// Read the attribute at or after `from` inside `data[..to]` (`to` is the closing `>`).
+/// `name == name_end` means there are no more.
+@inline
+@overflow(wrap)
+pub fn next_attr(data: [u8], from: u64, to: u64) -> Attr {
+    let end = std.num.min(to, data.len())
     let i = from
-    while i < limit {
-        let at = std.bytes.find_byte(buf, i, limit, '<')
-        if at >= limit { return limit }
-        if at + 2 < limit && buf[at + 1] == '/' {
-            let n0 = at + 2
-            let n1 = n0
-            while n1 < limit && is_name_char(buf[n1]) { n1 += 1 }
-            if n1 - n0 == name_to - name_from {
-                let match_ok = true
-                let k: u64 = 0
-                while k < name_to - name_from {
-                    if std.text.ascii_lower(buf[n0 + k]) != std.text.ascii_lower(name_buf[name_from + k]) {
-                        match_ok = false
-                        break
-                    }
-                    k += 1
-                }
-                if match_ok { return at }
-            }
-        }
-        i = at + 1
+    while i < end && (CLS[data[i].to_u64()] & 8) != 0 { i += 1 }
+    let name = i
+    while i < end && data[i] != '=' && (CLS[data[i].to_u64()] & 8) == 0 { i += 1 }
+    // A leading `=` is part of the name, or the scan would never advance.
+    if i == name && i < end { i += 1 }
+    let name_end = i
+    while i < end && is_space(data[i]) { i += 1 }
+    if i >= end || data[i] != '=' {
+        return Attr { name, name_end, val: name_end, val_end: name_end, next: i }
     }
-    limit
+    i += 1
+    while i < end && is_space(data[i]) { i += 1 }
+    if i < end && (data[i] == '"' || data[i] == '\'') {
+        let close = std.bytes.find_byte(data, i + 1, end, data[i])
+        return Attr { name, name_end, val: i + 1, val_end: close, next: std.num.min(close + 1, end) }
+    }
+    let val = i
+    while i < end && !is_space(data[i]) { i += 1 }
+    Attr { name, name_end, val, val_end: i, next: i }
 }
 
-/// Extract CDATA payload bounds from a scanned `<![CDATA[...]]>` tag.
-pub fn cdata_payload(buf: [u8], scan: TagScan) -> (u64, u64) {
-    // attr_from points at '!' of <![CDATA[
-    let start = scan.attr_from
-    // find '[' after CDATA
-    let i = start
-    while i < scan.attr_to && buf[i] != '[' { i += 1 }
-    if i < scan.attr_to { i += 1 }
-    (i, scan.attr_to)
+/// Where the quotes of the last scanned start tag are.
+pub struct Quotes {
+    /// Offsets of the opening and closing quote of each value in turn, when `regular`.
+    at: [u32; 64]
+    n: u64
+    /// Every value is `name="value"` with a space or the end after it. There may be attributes
+    /// without a value too.
+    regular: bool
+    /// `regular`, and nothing but such attributes with one space before each.
+    exact: bool
+}
+
+pub fn Quotes.new() -> Quotes { Quotes { at: [0; 64], n: 0, regular: false, exact: false } }
+
+/// `tag_end`, 32 bytes at a time, also noting the quotes.
+@overflow(wrap)
+pub fn Quotes.scan(mut q: Quotes, data: [u8], from: u64) -> u64 {
+    let n = data.len()
+    q.n = 0
+    q.regular = true
+    q.exact = true
+    if from < n && data[from] == '>' { return from + 1 }
+    q.regular = false
+    q.exact = false
+    let i = from
+    let found: u64 = 0
+    let spaces: u32 = 0
+    let odd: u32 = 0
+    // What the previous block ended with: all ones inside a value, and one bit each after `=`,
+    // a closing quote and a space. The attributes must start with a space.
+    let inside: u32 = 0
+    let equals: u32 = 0
+    let closed: u32 = 1
+    let spaced: u32 = 0
+    while i + 32 <= n {
+        let v = std.simd.u8x32.load(data, i)
+        let quotes = (v == std.simd.u8x32.splat('"')).bitmask()
+        // Deep inside a long value.
+        if quotes == 0 && inside != 0 {
+            i += 32
+            continue
+        }
+        // Bit k is the parity of the quotes up to k, so it is set from an opening quote until its
+        // closing one.
+        let p = quotes ^ (quotes << 1)
+        p = p ^ (p << 2)
+        p = p ^ (p << 4)
+        p = p ^ (p << 8)
+        p = p ^ (p << 16) ^ inside
+        let gt = (v == std.simd.u8x32.splat('>')).bitmask() & ~p
+        // The bits before the end of the tag.
+        let live = (gt - 1) & ~gt
+        let eq = (v == std.simd.u8x32.splat('=')).bitmask() & ~p
+        let apos = (v == std.simd.u8x32.splat('\'')).bitmask() & ~p
+        let space = (v <= std.simd.u8x32.splat(' ')).bitmask() & ~p
+        let opens = quotes & p
+        let closes = quotes & ~p
+        let after_eq = (eq << 1) | equals
+        // A quote that does not follow `=` directly, or a single one: leave it to the exact scan.
+        if (((opens & ~after_eq) | apos) & live) != 0 { break }
+        odd = odd | (((after_eq & ~opens) | (((closes << 1) | closed) & ~space) | (eq & ((space << 1) | spaced))) & live)
+        spaces += (space & live).popcount()
+        let marks = quotes & live
+        while marks != 0 {
+            q.at[found & 63] = (i + marks.trailing_zeros().to_u64()).to_u32()
+            found += 1
+            marks = marks & (marks - 1)
+        }
+        if gt != 0 {
+            q.n = found
+            q.regular = odd == 0 && found <= 64
+            q.exact = q.regular && spaces.to_u64() * 2 == found
+            return i + gt.trailing_zeros().to_u64() + 1
+        }
+        inside = 0 - (p >> 31)
+        equals = eq >> 31
+        closed = closes >> 31
+        spaced = space >> 31
+        i += 32
+    }
+    tag_end(data, from)
+}
+
+/// The attribute that starts at `at`, the `k`th of the last scanned tag. See `next_attr`.
+@inline
+@overflow(wrap)
+pub fn Quotes.attr(q: Quotes, data: [u8], k: u64, at: u64, to: u64) -> Attr {
+    if !q.exact { return next_attr(data, at, to) }
+    if k * 2 >= q.n { return Attr { name: to, name_end: to, val: to, val_end: to, next: to } }
+    let open = q.at[(k * 2) & 63].to_u64()
+    let close = q.at[(k * 2 + 1) & 63].to_u64()
+    Attr { name: at + 1, name_end: open - 1, val: open + 1, val_end: close, next: close + 1 }
+}
+
+/// Raw value range of attribute `want`, or `None` when it is absent or has no value. For a
+/// `regular` tag only. The last one wins, as in the general loops.
+@inline
+@overflow(wrap)
+pub fn Quotes.value(q: Quotes, data: [u8], from: u64, want: [u8]) -> Option<(u64, u64)> {
+    let got: Option<(u64, u64)> = .None
+    let k: u64 = 0
+    while k < q.n {
+        let open = q.at[k & 63].to_u64()
+        // ` name="`
+        if open >= from + want.len() + 2 && is_space(data[open - 2 - want.len()]) && same_ci(data[open - 1 - want.len()..open - 1], want) {
+            got = .Some((open + 1, q.at[(k + 1) & 63].to_u64()))
+        }
+        k += 2
+    }
+    got
+}
+
+@inline
+pub fn eq_ci(data: [u8], from: u64, to: u64, lit: [u8]) -> bool {
+    to - from == lit.len() && same_ci(data[from..to], lit)
+}
+
+@overflow(wrap)
+priv fn same_ci(a: [u8], b: [u8]) -> bool {
+    for i in 0..a.len() { if a[i] != b[i] && !((a[i] | 32) == (b[i] | 32) && is_letter(a[i])) { return false } }
+    true
+}
+
+/// Raw value range of attribute `want`, or `None` when it is absent.
+pub fn find_attr(data: [u8], from: u64, to: u64, want: [u8]) -> Option<(u64, u64)> {
+    let at = from
+    loop {
+        let a = next_attr(data, at, to)
+        if a.name == a.name_end { return .None }
+        if eq_ci(data, a.name, a.name_end, want) { return .Some((a.val, a.val_end)) }
+        at = a.next
+    }
+}
+
+/// End of a comment, doctype, CDATA section or processing instruction opened at `lt`, or 0 when
+/// it does not end inside `data`.
+@overflow(wrap)
+pub fn markup_end(data: [u8], lt: u64) -> u64 {
+    let n = data.len()
+    if lt + 3 < n && data[lt + 1] == '!' && data[lt + 2] == '-' && data[lt + 3] == '-' {
+        return comment_end(data, lt + 4, true)
+    }
+    if is_cdata(data, lt) {
+        let at = find_text(data, lt + 9, n, "]]>")
+        return if at < n { at + 3 } else { 0 }
+    }
+    let gt = seek(data, lt + 1, n, '>')
+    if gt < n { gt + 1 } else { 0 }
+}
+
+/// Offset past `-->` (or `--!>`) at or after `from`, or 0. `fresh` also accepts the short forms
+/// `<!-->` and `<!--->`.
+@overflow(wrap)
+pub fn comment_end(data: [u8], from: u64, fresh: bool) -> u64 {
+    let n = data.len()
+    if fresh && from < n && data[from] == '>' { return from + 1 }
+    if fresh && from + 1 < n && data[from] == '-' && data[from + 1] == '>' { return from + 2 }
+    let i = from
+    while i < n {
+        // Frameworks leave many comments of a few bytes.
+        let near = std.num.min(i + 4, n)
+        while i + 1 < near && !(data[i] == '-' && data[i + 1] == '-') { i += 1 }
+        while i + 17 <= n && data[i] != '-' {
+            let dash = std.simd.u8x16.splat('-')
+            let pairs = ((std.simd.u8x16.load(data, i) == dash) & (std.simd.u8x16.load(data, i + 1) == dash)).bitmask()
+            if pairs != 0 {
+                i += pairs.trailing_zeros().to_u64()
+                break
+            }
+            i += 16
+        }
+        i = find_text(data, i, n, "--")
+        if i + 2 >= n { return 0 }
+        if data[i + 2] == '>' { return i + 3 }
+        if data[i + 2] == '!' && i + 3 < n && data[i + 3] == '>' { return i + 4 }
+        i += 1
+    }
+    0
+}
+
+pub fn is_cdata(data: [u8], lt: u64) -> bool {
+    lt + 9 <= data.len() && eq_ci(data, lt, lt + 9, "<![CDATA[")
+}
+
+/// Offset of the `</name` that closes a raw-text element, or `data.len()`.
+@overflow(wrap)
+pub fn find_raw_close(data: [u8], from: u64, key: u64) -> u64 {
+    let n = data.len()
+    let i = from
+    while i < n {
+        i = std.bytes.find_byte(data, i, n, '<')
+        if i + 1 < n && data[i + 1] == '/' {
+            let tag = tag_name(data, i + 2)
+            // A name that runs to the end of the data may continue in the next chunk.
+            if tag.key == key && tag.end < n { return i }
+        }
+        i += 1
+    }
+    n
 }

@@ -1,0 +1,46 @@
+[
+ {
+  "name": "Everything",
+  "args": [],
+  "say": "All visible text, menus included.",
+  "out": "[Home](/) [Boats](/boats)\n\n# Tide tables\n\nLeave **two hours** before high water. See the [charts](/charts?utm_source=nav \"Charts\").\n\n| Day | High water |\n| --- | ---: |\n| Monday | 06:12 |\n| Tuesday | 07:03 |\n\n## By radio\n\n```sh\ntune 156.8\n```\n\nSend me this\n"
+ },
+ {
+  "name": "For a model",
+  "args": [
+   "--minimal"
+  ],
+  "say": "Only the content: no menus, no forms, no tracking parameters.",
+  "out": "# Tide tables\n\nLeave **two hours** before high water. See the [charts](/charts).\n\n| Day | High water |\n|---|---:|\n| Monday | 06:12 |\n| Tuesday | 07:03 |\n\n## By radio\n\n```sh\ntune 156.8\n```\n"
+ },
+ {
+  "name": "Metadata",
+  "args": [
+   "--minimal",
+   "--frontmatter",
+   "--origin",
+   "https://harbor.example/"
+  ],
+  "say": "Title and description on top, and links made absolute.",
+  "out": "---\ntitle: \"Tide tables: Harbor\"\ndescription: \"When to leave the harbor this week.\"\n---\n\n# Tide tables\n\nLeave **two hours** before high water. See the [charts](https://harbor.example/charts).\n\n| Day | High water |\n|---|---:|\n| Monday | 06:12 |\n| Tuesday | 07:03 |\n\n## By radio\n\n```sh\ntune 156.8\n```\n"
+ },
+ {
+  "name": "Chunks",
+  "args": [
+   "--minimal",
+   "--split",
+   "40"
+  ],
+  "say": "Pieces of at most about 40 tokens, cut at headings first.",
+  "out": "# Tide tables\n\nLeave **two hours** before high water. See the [charts](/charts).\n\n<!-- chunk -->\n\n| Day | High water |\n|---|---:|\n| Monday | 06:12 |\n| Tuesday | 07:03 |\n\n<!-- chunk -->\n\n## By radio\n\n```sh\ntune 156.8\n```\n"
+ },
+ {
+  "name": "Buttons and links",
+  "args": [
+   "--mode",
+   "interact"
+  ],
+  "say": "What an agent can click or fill in, each with a unique CSS selector.",
+  "out": "a body > nav:nth-of-type(1) > a:nth-of-type(1) \"Home\"\na a[href=\"/boats\"] \"Boats\"\na a[href=\"/charts?utm_source=nav\"] \"charts\"\ninput input[name=\"email\"] \"Email\"\nbutton body > main:nth-of-type(1) > form:nth-of-type(1) > button:nth-of-type(1) \"Send me this\"\n"
+ }
+]

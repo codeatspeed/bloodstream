@@ -1,0 +1,46 @@
+---
+// The name and the pages, on top of every page.
+import { version } from "../../../npm/package.json";
+import Logo from "./Logo.astro";
+const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
+const pages = [["Playground", "playground/"], ["Guide", "guide/"], ["How it works", "how-it-works/"], ["Benchmarks", "benchmarks/"]];
+---
+<div class="top">
+  <div class="brand"><a class="name" href={base} aria-label="bloodstream, home"><Logo /></a><span class="version">v{version}</span></div>
+  <nav aria-label="Website">
+    {pages.map(([name, to]) => <a href={base + to} aria-current={Astro.url.pathname.replace(/\/?$/, "/") === base + to ? "page" : undefined}>{name}</a>)}
+    <a href="https://github.com/codeatspeed/bloodstream">GitHub</a>
+    <button class="theme" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.6" /><path d="M8 1.4a6.6 6.6 0 0 1 0 13.2z" /></svg><span>Dark</span></button>
+  </nav>
+</div>
+
+<style>
+  .top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.4rem 2rem; padding-block: 1rem; }
+  .brand { display: flex; align-items: center; gap: 0.8rem; }
+  .name { width: 12.5rem; color: var(--ink); }
+  .name:hover { color: var(--ink); }
+  .name :global(svg) { display: block; width: 100%; height: auto; }
+  .version { padding: 0.1rem 0.5rem; border: 1px solid var(--edge); border-radius: 2px; color: var(--soft); font-size: 0.85rem; font-variant-numeric: tabular-nums; line-height: 1.5; }
+  nav { display: flex; flex-wrap: wrap; gap: 0.3rem clamp(0.9rem, 2vw, 1.6rem); font-size: 0.98rem; }
+  nav a { padding-block: 0.3rem; text-decoration: none; border-bottom: 2px solid transparent; }
+  nav a:hover { border-color: var(--blood); color: var(--ink); }
+  nav a[aria-current] { border-color: var(--ink); }
+  button { display: inline-flex; align-items: center; gap: 0.4em; padding: 0.3rem 0; border: 0; background: none; cursor: pointer; }
+  button:hover { color: var(--blood); }
+  button svg { width: 0.95em; height: 0.95em; }
+  circle { fill: none; stroke: currentColor; stroke-width: 1.4; }
+  path { fill: currentColor; }
+  @media (max-width: 40rem) { nav { gap: 0.3rem 0.95rem; font-size: 0.95rem; } }
+</style>
+
+<script>
+  // The word says what a click gives you.
+  const page = document.documentElement, button = document.querySelector<HTMLButtonElement>(".theme")!;
+  const say = () => { button.querySelector("span")!.textContent = page.dataset.theme === "dark" ? "Light" : "Dark"; };
+  say();
+  button.addEventListener("click", () => {
+    page.dataset.theme = page.dataset.theme === "dark" ? "light" : "dark";
+    localStorage.setItem("theme", page.dataset.theme);
+    say();
+  });
+</script>

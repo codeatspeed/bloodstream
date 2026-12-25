@@ -2,63 +2,42 @@ namespace bloodstream
 
 @derive(cli.Command)
 pub struct Cli {
-    @cli.Command(help: "LLM token-efficiency preset")
+    @cli.Command(help: "Drop page chrome and minimise LLM tokens")
     pub minimal: bool
-    @cli.Command(help: "Emit YAML frontmatter from title/meta/canonical")
+    @cli.Command(help: "Start with YAML frontmatter from title, meta, og:* and canonical")
     pub frontmatter: bool
-    @cli.Command(help: "Write conversion metadata as JSON")
+    @cli.Command(help: "Write one JSON object with metadata and Markdown")
     pub json: bool
-    @cli.Command(help: "Comma-separated tags to drop")
+    @cli.Command(help: "Selectors to drop: tag, .class, #id, [attr=value], comma-separated")
     pub exclude: Option<str>
-    @cli.Command(help: "Comma-separated tags to keep")
+    @cli.Command(help: "Selectors to keep even if --minimal or --exclude drops them")
     pub include: Option<str>
-    @cli.Command(help: "Split Markdown into heading-aware chunks of about N tokens")
+    @cli.Command(help: "Split into heading-aware chunks of at most about N tokens")
     pub split: Option<u64>
-    @cli.Command(help: "Output mode: markdown (default) or interact")
+    @cli.Command(help: "markdown (default) or interact, a map of interactive elements")
     pub mode: Option<str>
-    @cli.Command(help: "Origin used to resolve relative URLs")
+    @cli.Command(help: "Base URL for relative links")
     pub origin: Option<str>
-    @cli.Command(short: "o", help: "Write output to FILE instead of stdout")
+    @cli.Command(short: "o", help: "Write to FILE instead of stdout")
     pub output: Option<str>
-    @cli.Command(positional: true, help: "HTML file, directory for llms, or omitted for stdin")
+    @cli.Command(positional: true, help: "HTML file; - or nothing reads stdin")
     pub input: Option<str>
 }
 
-pub fn options_from_cli(c: Cli) -> Options {
-    let mode = c.mode ?? ""
-    Options {
+/// Build engine options, or the message to show for a bad flag value.
+pub fn options_from_cli(c: Cli) -> Result<Options, str> {
+    let mode = c.mode ?? "markdown"
+    if mode != "markdown" && mode != "interact" { return .Err("--mode must be markdown or interact, not ${mode}") }
+    if c.split is .Some(0) { return .Err("--split needs a positive token count") }
+    let .Some(exclude) = parse_selectors(c.exclude ?? "") else { return .Err("unsupported selector in --exclude") }
+    let .Some(include) = parse_selectors(c.include ?? "") else { return .Err("unsupported selector in --include") }
+    .Ok(Options {
         minimal: c.minimal
-        frontmatter: c.frontmatter
+        frontmatter: c.frontmatter && !c.json
+        metadata: c.json
         interact: mode == "interact"
-        origin: (c.origin ?? "").clone()
-        exclude: split_csv((c.exclude ?? "").clone())
-        include: split_csv((c.include ?? "").clone())
-    }
-}
-
-priv fn split_csv(s: str) -> Vec<str> {
-    let out: Vec<str> = []
-    if s.is_empty() { return out }
-    for part in s.split(",") {
-        let t = part.trim()
-        if !t.is_empty() { out.push(t) }
-    }
-    out
-}
-
-pub fn json_escape(s: str) -> str {
-    let b: [u8] = s
-    let out = std.bytes.Bytes.new()
-    let i: u64 = 0
-    while i < b.len() {
-        let c = b[i]
-        if c == '"' { out.push_str("\\\"") }
-        else if c == '\\' { out.push_str("\\\\") }
-        else if c == '\n' { out.push_str("\\n") }
-        else if c == '\r' { out.push_str("\\r") }
-        else if c == '\t' { out.push_str("\\t") }
-        else { out.push_byte(c) }
-        i += 1
-    }
-    out.into_str_lossy()
+        origin: bloodstream.engine.bytes_of(c.origin ?? "")
+        exclude
+        include
+    })
 }

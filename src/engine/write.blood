@@ -1,0 +1,221 @@
+namespace bloodstream.engine
+
+// Out-of-line appends for structural output. `Bytes.push_*` inlines its growth path at every
+// call, which costs about 100 bytes of machine code each; only the text loops need that.
+
+@inline(never)
+pub fn put(mut out: std.bytes.Bytes, b: u8) { out.push_byte(b) }
+
+@inline(never)
+pub fn puts(mut out: std.bytes.Bytes, s: str) { out.push_str(s) }
+
+@inline(never)
+pub fn put_bytes(mut out: std.bytes.Bytes, s: [u8]) { out.push_bytes(s) }
+
+pub fn bytes_of(s: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    put_bytes(mut out, s)
+    out
+}
+
+/// Append `b` `n` times.
+@inline(never)
+pub fn put_run(mut out: std.bytes.Bytes, b: u8, n: u64) { for _ in 0..n { out.push_byte(b) } }
+
+@overflow(wrap)
+pub fn put_number(mut out: std.bytes.Bytes, v: u64) {
+    if v >= 10 { put_number(mut out, v / 10) }
+    put(mut out, '0' + (v % 10).to_u8())
+}
+
+/// Append a Unicode scalar as UTF-8.
+@inline(never)
+@overflow(wrap)
+pub fn put_scalar(mut out: std.bytes.Bytes, cp: u32) {
+    if cp < 0x80 {
+        put(mut out, cp.to_u8())
+        return
+    }
+    if cp < 0x800 { put(mut out, (0xC0 | (cp >> 6)).to_u8()) } else {
+        if cp < 0x10000 { put(mut out, (0xE0 | (cp >> 12)).to_u8()) } else {
+            put(mut out, (0xF0 | (cp >> 18)).to_u8())
+            put(mut out, (0x80 | ((cp >> 12) & 63)).to_u8())
+        }
+        put(mut out, (0x80 | ((cp >> 6) & 63)).to_u8())
+    }
+    put(mut out, (0x80 | (cp & 63)).to_u8())
+}
+
+/// `std.bytes.find_byte` out of line, for callers that are not worth its size at every call.
+@inline(never)
+pub fn seek(data: [u8], from: u64, to: u64, b: u8) -> u64 { std.bytes.find_byte(data, from, to, b) }
+
+/// Offset of `what` in `data[from..to]`, or `to`.
+@overflow(wrap)
+pub fn find_text(data: [u8], from: u64, to: u64, what: str) -> u64 {
+    let w: [u8] = what
+    let i = from
+    loop {
+        i = std.bytes.find_byte(data, i, to, w[0])
+        if i + w.len() > to { return to }
+        if data[i..i + w.len()].eq(w) { return i }
+        i += 1
+    }
+    to
+}
+
+/// The Markdown written so far. All of `room` is initialised and `len` marks the end of the text,
+/// so a sixteen-byte store may run past `len` without leaving the buffer.
+pub struct Out {
+    room: std.bytes.Bytes
+    len: u64
+}
+
+pub fn Out.with_capacity(cap: u64) -> Out { Out { room: std.bytes.Bytes.zeroed(cap), len: 0 } }
+
+@inline
+pub fn Out.len(o: Out) -> u64 { o.len }
+
+@inline
+pub fn Out.view_of(o: Out) -> [u8] { o.room.view_range(0, o.len) }
+
+@inline
+pub fn Out.view_range(o: Out, from: u64, to: u64) -> [u8] { o.room.view_range(from, to) }
+
+@inline
+pub fn Out.byte(o: Out, i: u64) -> u8 { o.room.byte(i) }
+
+@inline
+pub fn Out.truncate(mut o: Out, len: u64) { if len < o.len { o.len = len } }
+
+@overflow(wrap)
+pub fn Out.consume(mut o: Out, n: u64) {
+    if n < o.len { o.room.copy_within(0, n, o.len - n) }
+    o.len = o.len - n
+}
+
+pub fn Out.into_bytes(move o: Out) -> std.bytes.Bytes {
+    o.room.truncate(o.len)
+    std.mem.take(mut o.room)
+}
+
+pub fn Out.into_text(move o: Out) -> str { o.into_bytes().into_str_lossy() }
+
+pub fn Out.reserve(mut o: Out, more: u64) { if o.room.len() - o.len < more { o.grow(more) } }
+
+@cold
+priv fn Out.grow(mut o: Out, more: u64) {
+    o.room.resize(std.num.max(o.room.len() * 2, o.len + more + 64), 0)
+}
+
+@inline
+@overflow(wrap)
+pub fn Out.put(mut o: Out, b: u8) {
+    if o.len >= o.room.len() { o.grow(1) }
+    o.room.set(o.len, b)
+    o.len += 1
+}
+
+/// Append the first `n` bytes of `v`.
+@inline(always)
+@overflow(wrap)
+pub fn Out.put_block(mut o: Out, v: simd<u8, 16>, n: u64) {
+    let cap = o.room.len()
+    if cap < 16 || o.len > cap - 16 { o.grow(16) }
+    let room = o.room.slice_mut(o.len, o.len + 16)
+    v.store(mut room, 0)
+    o.len += n
+}
+
+@inline(never)
+@overflow(wrap)
+pub fn Out.put_bytes(mut o: Out, s: [u8]) {
+    let n = s.len()
+    if n >= 16 {
+        let i: u64 = 0
+        while i + 16 <= n {
+            o.put_block(std.simd.u8x16.load(s, i), 16)
+            i += 16
+        }
+        if i < n {
+            o.len -= 16 - (n - i)
+            o.put_block(std.simd.u8x16.load(s, n - 16), 16)
+        }
+        return
+    }
+    if n >= 8 {
+        o.put_word(std.bytes.load_u64_le(s, 0), 8)
+        o.len -= 16 - n
+        o.put_word(std.bytes.load_u64_le(s, n - 8), 8)
+        return
+    }
+    if n >= 4 {
+        o.put_word(std.bytes.load_u32_le(s, 0).to_u64(), 4)
+        o.len -= 8 - n
+        o.put_word(std.bytes.load_u32_le(s, n - 4).to_u64(), 4)
+        return
+    }
+    for b in s { o.put(b) }
+}
+
+@inline(never)
+pub fn Out.puts(mut o: Out, s: str) { for b in std.bytes.of_str(s) { o.put(b) } }
+
+@inline(never)
+pub fn Out.put_run(mut o: Out, b: u8, n: u64) { for _ in 0..n { o.put(b) } }
+
+@overflow(wrap)
+pub fn Out.put_number(mut o: Out, v: u64) {
+    if v >= 10 { o.put_number(v / 10) }
+    o.put('0' + (v % 10).to_u8())
+}
+
+/// Append a Unicode scalar as UTF-8.
+@inline(never)
+@overflow(wrap)
+pub fn Out.put_scalar(mut o: Out, cp: u32) {
+    if cp < 0x80 {
+        o.put(cp.to_u8())
+        return
+    }
+    if cp < 0x800 { o.put((0xC0 | (cp >> 6)).to_u8()) } else {
+        if cp < 0x10000 { o.put((0xE0 | (cp >> 12)).to_u8()) } else {
+            o.put((0xF0 | (cp >> 18)).to_u8())
+            o.put((0x80 | ((cp >> 12) & 63)).to_u8())
+        }
+        o.put((0x80 | ((cp >> 6) & 63)).to_u8())
+    }
+    o.put((0x80 | (cp & 63)).to_u8())
+}
+
+/// Append the low `n` bytes of `word`, lowest first.
+@inline
+@overflow(wrap)
+pub fn Out.put_word(mut o: Out, word: u64, n: u64) {
+    let cap = o.room.len()
+    if cap < 8 || o.len > cap - 8 { o.grow(8) }
+    o.room.put_u64_le(o.len, word)
+    o.len += n
+}
+
+@inline
+pub fn Out.put2(mut o: Out, a: u8, b: u8) { o.put_word(a.to_u64() | (b.to_u64() << 8), 2) }
+
+/// Append `data[from..to]`. Unlike `put_bytes` this may read, but not keep, what follows `to`.
+@inline
+@overflow(wrap)
+pub fn Out.put_range(mut o: Out, data: [u8], from: u64, to: u64) {
+    let i = from
+    while i < to && i + 16 <= data.len() {
+        o.put_block(std.simd.u8x16.load(data, i), std.num.min(to - i, 16))
+        i += 16
+    }
+    while i < to {
+        o.put(data[i])
+        i += 1
+    }
+}
+
+/// All bytes written, and the spare room after them.
+@inline
+pub fn Out.whole(o: Out) -> [u8] { o.room.view_of() }

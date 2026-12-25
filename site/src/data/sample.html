@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <title>Tide tables: Harbor</title>
+  <meta name="description" content="When to leave the harbor this week.">
+  <style>.tide td { padding: 4px }</style>
+</head>
+<body>
+  <nav><a href="/">Home</a> <a href="/boats">Boats</a></nav>
+  <main>
+    <h1>Tide tables</h1>
+    <p>Leave <strong>two hours</strong> before high water. See the
+      <a href="/charts?utm_source=nav" title="Charts">charts</a>.</p>
+    <table class="tide">
+      <tr><th>Day</th><th align="right">High water</th></tr>
+      <tr><td>Monday</td><td>06:12</td></tr>
+      <tr><td>Tuesday</td><td>07:03</td></tr>
+    </table>
+    <h2>By radio</h2>
+    <pre><code class="language-sh">tune 156.8</code></pre>
+    <form><input name="email" placeholder="Email"><button>Send me this</button></form>
+  </main>
+  <script>track("tides")</script>
+</body>
+</html>

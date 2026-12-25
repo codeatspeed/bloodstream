@@ -1,130 +1,192 @@
 namespace bloodstream
 
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.2.0"
+
+const MAX_INPUT: u64 = 1073741824
+
+const HELP: str = "usage: bloodstream [OPTIONS] [FILE]\n       bloodstream llms <DIR> [--origin URL]\n\nConvert HTML to Markdown.\n  --minimal           drop page chrome and minimise LLM tokens\n  --frontmatter       start with YAML from title, meta, og:* and canonical\n  --exclude LIST      drop matching elements: tag, .class, #id, [attr=value]\n  --include LIST      keep matching elements even if another option drops them\n  --split N           heading-aware chunks of at most about N tokens\n  --mode interact     map of interactive elements with selectors\n  --origin URL        resolve relative links\n  --json              one JSON object with metadata and Markdown\n  -o, --output FILE   write to FILE\n  -h, --help          show this help\n  -V, --version       show version\nWith no FILE, or FILE = -, read stdin.\n"
 
 pub fn main() -> u8 needs { std.sys.Host } {
     let args = std.os.args()
-    if args.len() > 0 && (args[0] == "--help" || args[0] == "-h") {
-        print_help()
-        return 0
-    }
-    if args.len() > 0 && (args[0] == "--version" || args[0] == "-V") {
-        std.sys.Stdio.write_out("bloodstream ${VERSION}\n") ?? return 1
-        return 0
-    }
-    if args.len() > 0 && args[0] == "llms" {
-        return run_llms(args)
-    }
-    if args.len() > 0 && args[0] == "--pure-bench" {
-        return run_pure_bench(args)
+    if args.len() > 0 {
+        if args[0] == "--help" || args[0] == "-h" { return emit(HELP) }
+        if args[0] == "--version" || args[0] == "-V" { return emit("bloodstream ${VERSION}\n") }
+        if args[0] == "llms" { return run_llms(args) }
+        if args[0] == "--pure-bench" { return run_pure_bench(args) }
     }
     let cli = try { cli.parse_versioned<Cli>("bloodstream", VERSION, args)? } catch {
-        cli.Usage { .. } => {
-            std.sys.Stdio.eprintln("bloodstream: invalid arguments (try --help)")
-            return 2
-        }
+        cli.Usage { .. } => { return usage("invalid arguments") }
     }
-    run_convert(cli)
+    match options_from_cli(cli) {
+        .Err(message) => usage(message)
+        .Ok(opts) => run_convert(cli, opts)
+    }
 }
 
-priv fn print_help() needs { std.sys.Stdio } {
-    let help = "usage: bloodstream [OPTIONS] [FILE]\n       bloodstream llms <DIR>\n\nConvert HTML to Markdown.\n  --minimal           LLM token-efficiency preset\n  --frontmatter       extract title/description/canonical as YAML\n  --exclude TAGS      comma-separated tags to drop\n  --include TAGS      comma-separated extra tags to keep\n  --split N           heading-aware chunks of about N tokens\n  --mode interact     emit interactive element map\n  --origin URL        resolve relative links\n  --json              wrap output with metadata\n  -o FILE             write to FILE\n  -h, --help          show this help\n  -V, --version       show version\nWith no FILE, or FILE = -, read stdin.\n"
-    std.sys.Stdio.write_out(help) ?? ()
+priv fn emit(s: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out(s) ?? return 1
+    0
+}
+
+priv fn usage(message: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("bloodstream: ${message} (try --help)")
+    2
+}
+
+priv fn broken(message: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("bloodstream: ${message}")
+    1
 }
 
 priv fn run_llms(args: Vec<str>) -> u8 needs { std.sys.Host } {
-    if args.len() < 2 {
-        std.sys.Stdio.eprintln("usage: bloodstream llms <DIR>")
-        return 2
+    let dir = ""
+    let opts = Options.minimal_preset()
+    let i: u64 = 1
+    while i < args.len() {
+        if args[i] == "--origin" && i + 1 < args.len() {
+            opts.origin = bloodstream.engine.bytes_of(args[i + 1])
+            i += 2
+            continue
+        }
+        if !dir.is_empty() || args[i].starts_with("-") { return usage("llms takes one directory and an optional --origin URL") }
+        dir = args[i].clone()
+        i += 1
     }
-    let dir = args[1].clone()
-    let n = generate_llms(dir, Options.minimal_preset()) ?? {
-        std.sys.Stdio.eprintln("bloodstream: failed to generate llms files")
-        return 1
+    if dir.is_empty() { return usage("llms needs a directory") }
+    let n = try { generate_llms(dir, opts)? } catch {
+        std.sys.IoError { path, .. } => { return broken("cannot read or write ${path}") }
     }
-    let msg = "wrote llms.txt and llms-full.txt (${n} pages)\n"
-    std.sys.Stdio.write_out(msg) ?? return 1
-    0
+    emit("wrote llms.txt and llms-full.txt (${n} pages)\n")
 }
 
-priv fn run_convert(cli: Cli) -> u8 needs { std.sys.Host } {
-    let opts = options_from_cli(cli.clone())
-    let html = read_input(cli.input ?? "-") ?? {
-        std.sys.Stdio.eprintln("bloodstream: failed to read input")
-        return 1
+priv fn run_convert(cli: Cli, opts: Options) -> u8 needs { std.sys.Host } {
+    let path = cli.input ?? "-"
+    let whole = cli.json || opts.interact || opts.frontmatter || cli.split is .Some(_) || cli.output is .Some(_)
+    if !whole {
+        return try { stream_convert(path, opts)? } catch {
+            std.sys.IoError { path, .. } => broken("cannot read ${path}")
+        }
     }
-    let md = bloodstream.engine.html_to_markdown(html.view_of(), opts)
-    let body = if cli.split is .Some(n) {
-        join_chunks(split_markdown(md, n))
+    let html = try { read_input(path)? } catch {
+        std.sys.IoError { path, .. } => { return broken("cannot read ${path}") }
+    }
+    let got = if opts.interact {
+        bloodstream.engine.Converted { markdown: interact_map(html.view_of()), meta: bloodstream.engine.Meta {} }
     } else {
-        md.clone()
+        bloodstream.engine.convert(html.view_of(), opts)
     }
-    let out = if cli.json {
-        wrap_json(body, html.len())
-    } else {
-        body
-    }
-    if cli.output is .Some(path) {
-        std.sys.write_text(path, out) ?? return 1
+    let chunks: Vec<str> = if cli.split is .Some(n) { split_markdown(got.markdown, n) } else { [] }
+    let out = std.bytes.Bytes.new()
+    if cli.json { push_json(mut out, got, chunks, cli.split is .Some(_), html.len()) }
+    else if cli.split is .Some(_) { out.push_str(join_chunks(chunks)) }
+    else { out.push_str(got.markdown) }
+    if cli.output is .Some(file) {
+        std.sys.Fs.write_atomic(file, out.view_of()) ?? return broken("cannot write ${file}")
         return 0
     }
-    std.sys.Stdio.write_out(out) ?? return 1
+    write_text(out) ?? return 1
     0
 }
 
-priv fn wrap_json(markdown: str, html_bytes: u64) -> str {
-    let out = "{\"html_bytes\":"
-    // build via Bytes
-    let b = std.bytes.Bytes.new()
-    b.push_str("{\"html_bytes\":")
-    b.push_u64(html_bytes)
-    b.push_str(",\"markdown_bytes\":")
-    b.push_u64(markdown.len())
-    b.push_str(",\"markdown\":\"")
-    b.push_str(json_escape(markdown))
-    b.push_str("\"}\n")
-    let _ = out
-    b.into_str_lossy()
+/// Convert while reading, so memory stays flat however large the page is.
+priv fn stream_convert(path: str, opts: Options) -> u8 needs { std.sys.Host } fails { std.sys.IoError } {
+    let c = bloodstream.engine.StreamConverter.new(opts.clone())
+    let input = std.bytes.Bytes.with_capacity(65536)
+    let out = std.bytes.Bytes.with_capacity(65536)
+    if path == "-" {
+        while std.sys.Stdio.read_in(mut input)? > 0 {
+            c.push(input.view_of())
+            input.clear()
+            c.take(mut out)
+            if out.len() >= 32768 {
+                write_text(out) ?? return 1
+                out.clear()
+            }
+        }
+    } else {
+        let fd = std.sys.Fs.open(path, .Read)?
+        defer { let _ = try std.sys.Fs.close(move fd) }
+        while std.sys.Fs.read_some(fd, mut input)? > 0 {
+            c.push(input.view_of())
+            input.clear()
+            c.take(mut out)
+            if out.len() >= 32768 {
+                write_text(out) ?? return 1
+                out.clear()
+            }
+        }
+    }
+    c.end("")
+    c.take(mut out)
+    write_text(out) ?? return 1
+    0
 }
 
+/// Write converter output, replacing bytes that are not valid UTF-8.
+priv fn write_text(b: std.bytes.Bytes) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let v = b.view_of()
+    if v.is_valid_utf8() { std.sys.Stdio.write_out(v)? } else { std.sys.Stdio.write_out(std.text.from_utf8_lossy(v))? }
+}
+
+priv fn push_field(mut b: std.bytes.Bytes, key: str, value: [u8]) {
+    b.push_str(",\"${key}\":")
+    push_json_string(mut b, value)
+}
+
+priv fn push_json(mut b: std.bytes.Bytes, got: bloodstream.engine.Converted, chunks: Vec<str>, split: bool, html_bytes: u64) {
+    b.push_str("{\"html_bytes\":${html_bytes},\"markdown_bytes\":${got.markdown.len()}")
+    b.push_str(",\"estimated_tokens\":${estimate_tokens(std.bytes.of_str(got.markdown))}")
+    push_field(mut b, "title", got.meta.title.view_of())
+    push_field(mut b, "description", got.meta.description.view_of())
+    push_field(mut b, "canonical", got.meta.canonical.view_of())
+    b.push_str(",\"og\":{")
+    let first = true
+    for i in 0..got.meta.og.len() {
+        // JSON keys must not repeat; the first non-empty value wins, as in the frontmatter.
+        if got.meta.og_index(got.meta.og[i].0.view_of()) != i { continue }
+        if !first { b.push_byte(',') }
+        first = false
+        push_json_string(mut b, got.meta.og[i].0.view_of())
+        b.push_byte(':')
+        push_json_string(mut b, got.meta.og[i].1.view_of())
+    }
+    b.push_byte('}')
+    if split {
+        b.push_str(",\"chunks\":[")
+        for i in 0..chunks.len() {
+            if i > 0 { b.push_byte(',') }
+            push_json_string(mut b, chunks[i])
+        }
+        b.push_byte(']')
+    } else {
+        push_field(mut b, "markdown", got.markdown)
+    }
+    b.push_str("}\n")
+}
+
+/// `--pure-bench FILE [ITERS] [--minimal]`: in-process conversion time, for `bench/`.
 priv fn run_pure_bench(args: Vec<str>) -> u8 needs { std.sys.Host } {
-    if args.len() < 2 {
-        std.sys.Stdio.eprintln("usage: bloodstream --pure-bench FILE [ITERS]")
-        return 2
-    }
-    let path = args[1].clone()
-    let iters = if args.len() > 2 { std.num.parse_u64(args[2]) ?? 60 } else { 60 }
-    let html = std.sys.Fs.read_regular_bounded(path, 64 * 1024 * 1024) ?? {
-        std.sys.Stdio.eprintln("read failed")
-        return 1
-    }
-    let opts = Options.default()
-    let w: u64 = 0
-    while w < 8 {
-        let _ = bloodstream.engine.html_to_markdown(html.view_of(), opts)
-        w += 1
-    }
+    if args.len() < 2 { return usage("--pure-bench needs a file") }
+    let iters: u64 = 50
+    if args.len() > 2 { iters = std.num.max(std.num.parse_u64(args[2]) ?? 50, 1) }
+    let html = std.sys.Fs.read_regular_bounded(args[1], MAX_INPUT) ?? return broken("cannot read ${args[1]}")
+    let opts = Options { minimal: args.contains("--minimal") }
     let samples: Vec<u64> = Vec.with_capacity<u64>(iters)
-    let i: u64 = 0
-    while i < iters {
+    let total: u64 = 0
+    for i in 0..iters + 8 {
         let t0 = std.perf.now_ns()
         let md = bloodstream.engine.html_to_markdown(html.view_of(), opts)
         let t1 = std.perf.now_ns()
-        let sink = md.len()
-        if sink == 0 && html.len() > 1000000 { return 1 }
-        samples.push(t1 - t0)
-        i += 1
+        total += md.len().black_box()
+        if i >= 8 { samples.push(t1 - t0) }
     }
     samples.sort()
-    let mid = samples[samples.len() / 2]
-    let line = "median_ns=${mid} iters=${iters} bytes=${html.len()}\n"
-    std.sys.Stdio.write_out(line) ?? return 1
-    0
+    emit("median_ns=${samples[samples.len() / 2]} min_ns=${samples[0]} iters=${iters} bytes=${html.len()} out_bytes=${total / (iters + 8)}\n")
 }
 
 priv fn read_input(path: str) -> std.bytes.Bytes needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
-    if path == "-" || path.is_empty() {
-        return std.sys.Stdio.read_all_bytes(64 * 1024 * 1024)?
-    }
-    std.sys.Fs.read_regular_bounded(path, 64 * 1024 * 1024)?
+    if path == "-" { return std.sys.Stdio.read_all_bytes(MAX_INPUT)? }
+    let b = std.bytes.Bytes.new()
+    std.sys.Fs.read_into(path, mut b)?
+    b
 }

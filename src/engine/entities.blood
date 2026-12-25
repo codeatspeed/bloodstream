@@ -1,125 +1,126 @@
 namespace bloodstream.engine
 
-/// Decode an HTML entity starting at `amp` (the `&`). Returns the new index after the entity.
-/// Writes decoded UTF-8 into `out`. Unknown or incomplete entities are emitted literally.
-pub fn decode_entity(buf: [u8], amp: u64, limit: u64, mut out: std.bytes.Bytes) -> u64 {
-    if amp >= limit || buf[amp] != '&' {
-        if amp < limit { out.push_byte(buf[amp]) }
-        return amp + 1
-    }
+/// A decoded character reference: `cp` is the scalar and `next` the offset after it. `cp == 0`
+/// means the `&` is literal text.
+@derive(Copy)
+pub struct Entity {
+    pub cp: u32
+    pub next: u64
+}
+
+/// Longest reference the decoder can recognise, used to hold back a split one when streaming.
+pub const ENTITY_MAX: u64 = 12
+
+/// Decode the reference at `data[amp] == '&'`. Names are case-sensitive (`&Eacute;` and
+/// `&eacute;` differ). A missing `;` is tolerated for numbers and, as in
+/// browsers, for the names of characters up to U+00FF.
+@overflow(wrap)
+pub fn decode_entity(data: [u8], amp: u64, to: u64) -> Entity {
+    let end = std.num.min(to, data.len())
+    let none = Entity { cp: 0, next: amp + 1 }
     let i = amp + 1
-    if i >= limit {
-        out.push_byte('&')
-        return limit
-    }
-    if buf[i] == '#' {
-        return decode_numeric(buf, amp, limit, mut out)
-    }
-    // Named entity: scan [A-Za-z0-9]+ optional ';'
-    let start = i
-    while i < limit {
-        let b = buf[i]
-        let alnum = (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9')
-        if !alnum { break }
-        i += 1
-        if i - start > 32 { break }
-    }
-    if i == start {
-        out.push_byte('&')
-        return amp + 1
-    }
-    let has_semi = i < limit && buf[i] == ';'
-    let name_end = i
-    let after = if has_semi { i + 1 } else { i }
-    if push_named(buf, start, name_end, mut out) {
-        return after
-    }
-    // Unknown: emit original
-    out.push_byte('&')
-    out.push_bytes(buf[start..name_end])
-    if has_semi { out.push_byte(';') }
-    after
+    if i >= end { return none }
+    if data[i] == '#' { return decode_numeric(data, amp, end) }
+    let from = i
+    while i < end && is_alnum(data[i]) && i - from < ENTITY_MAX { i += 1 }
+    if i == from || !is_letter(data[from]) { return none }
+    let semi = i < end && data[i] == ';'
+    let cp = named(data[from..i])
+    if cp == 0 { return none }
+    if !semi && cp > 255 { return none }
+    // `&lt=1` or `&amp` before a letter inside a URL query stays literal, as browsers do.
+    if !semi && i < end && data[i] == '=' { return none }
+    Entity { cp, next: if semi { i + 1 } else { i } }
 }
 
-priv fn decode_numeric(buf: [u8], amp: u64, limit: u64, mut out: std.bytes.Bytes) -> u64 {
+@overflow(wrap)
+priv fn decode_numeric(data: [u8], amp: u64, end: u64) -> Entity {
     let i = amp + 2
-    if i >= limit {
-        out.push_str("&#")
-        return limit
-    }
-    let hex = buf[i] == 'x' || buf[i] == 'X'
-    let digits_at = if hex { i + 1 } else { i }
-    let j = digits_at
-    let value: u64 = 0
-    let any = false
-    while j < limit {
-        let b = buf[j]
-        let d: u64 = 99
-        if b >= '0' && b <= '9' { d = (b - '0').to_u64() }
-        else if hex && b >= 'a' && b <= 'f' { d = (b - 'a').to_u64() + 10 }
-        else if hex && b >= 'A' && b <= 'F' { d = (b - 'A').to_u64() + 10 }
+    let hex = i < end && (data[i] | 32) == 'x'
+    if hex { i += 1 }
+    let from = i
+    let v: u32 = 0
+    while i < end {
+        let b = data[i]
+        let d: u32 = 0
+        if b >= '0' && b <= '9' { d = (b - '0').to_u32() }
+        else if hex && (b | 32) >= 'a' && (b | 32) <= 'f' { d = ((b | 32) - 'a').to_u32() + 10 }
         else { break }
-        any = true
-        if hex { value = value * 16 + d } else { value = value * 10 + d }
-        if value > 0x10FFFF { value = 0xFFFD }
-        j += 1
-        if j - digits_at > 8 { break }
-    }
-    if !any {
-        out.push_byte('&')
-        return amp + 1
-    }
-    let after = if j < limit && buf[j] == ';' { j + 1 } else { j }
-    push_scalar(mut out, sanitize_scalar(value))
-    after
-}
-
-priv fn sanitize_scalar(v: u64) -> u32 {
-    if v == 0 || v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF) { return 0xFFFD }
-    v.to_u32()
-}
-
-priv fn push_scalar(mut out: std.bytes.Bytes, cp: u32) {
-    let _ = out.push_scalar(cp)
-}
-
-priv fn named_eq(buf: [u8], from: u64, to: u64, lit: str) -> bool {
-    std.bytes.eq_ignore_ascii_case(buf, from, to, lit)
-}
-
-const ENT_NAMES: [str; 72] = [
-    "amp", "lt", "gt", "quot", "apos", "nbsp", "ensp", "emsp",
-    "thinsp", "ndash", "mdash", "lsquo", "rsquo", "ldquo", "rdquo", "hellip",
-    "copy", "reg", "trade", "times", "divide", "middot", "bull", "deg",
-    "plusmn", "laquo", "raquo", "euro", "pound", "yen", "cent", "sect",
-    "para", "dagger", "larr", "rarr", "le", "ge", "ne", "infin",
-    "szlig", "agrave", "aacute", "auml", "ccedil", "egrave", "eacute", "euml",
-    "iacute", "ntilde", "oacute", "ouml", "uacute", "uuml", "aelig", "oslash",
-    "oelig", "scaron", "alpha", "beta", "gamma", "delta", "pi", "sigma",
-    "omega", "mu", "lambda", "theta", "phi", "zwj", "zwnj", "shy"
-]
-
-const ENT_VALS: [str; 72] = [
-    "&", "<", ">", "\"", "'", " ", " ", " ",
-    " ", "–", "—", "‘", "’", "“", "”", "…",
-    "©", "®", "™", "×", "÷", "·", "•", "°",
-    "±", "«", "»", "€", "£", "¥", "¢", "§",
-    "¶", "†", "←", "→", "≤", "≥", "≠", "∞",
-    "ß", "à", "á", "ä", "ç", "è", "é", "ë",
-    "í", "ñ", "ó", "ö", "ú", "ü", "æ", "ø",
-    "œ", "š", "α", "β", "γ", "δ", "π", "σ",
-    "ω", "μ", "λ", "θ", "φ", "", "", ""
-]
-
-@inline(never)
-priv fn push_named(buf: [u8], from: u64, to: u64, mut out: std.bytes.Bytes) -> bool {
-    let i: u64 = 0
-    while i < 72 {
-        if named_eq(buf, from, to, ENT_NAMES[i]) {
-            out.push_str(ENT_VALS[i])
-            return true
-        }
+        v = if hex { v * 16 + d } else { v * 10 + d }
+        // Saturate so a long run of digits cannot wrap back into range.
+        if v > 0x10FFFF { v = 0x110000 }
         i += 1
     }
-    false
+    if i == from { return Entity { cp: 0, next: amp + 1 } }
+    let next = if i < end && data[i] == ';' { i + 1 } else { i }
+    let bad = v == 0 || v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF)
+    Entity { cp: if bad { 0xFFFD } else { windows_1252(v) }, next }
 }
+
+/// Numeric references 128..159 name Windows-1252 characters in the HTML standard.
+priv fn windows_1252(v: u32) -> u32 {
+    if v < 128 || v > 159 { return v }
+    match v {
+        128 => 0x20AC, 130 => 0x201A, 131 => 0x192, 132 => 0x201E, 133 => 0x2026
+        134 => 0x2020, 135 => 0x2021, 136 => 0x2C6, 137 => 0x2030, 138 => 0x160
+        139 => 0x2039, 140 => 0x152, 142 => 0x17D, 145 => 0x2018, 146 => 0x2019
+        147 => 0x201C, 148 => 0x201D, 149 => 0x2022, 150 => 0x2013, 151 => 0x2014
+        152 => 0x2DC, 153 => 0x2122, 154 => 0x161, 155 => 0x203A, 156 => 0x153
+        158 => 0x17E, 159 => 0x178
+        _ => v
+    }
+}
+
+/// Code point of a named reference, or 0. `ENT_BLOB` is grouped by first letter.
+@overflow(wrap)
+priv fn named(name: [u8]) -> u32 {
+    let n = name.len()
+    if n == 0 || name[0] < 'A' || name[0] > 'z' { return 0 }
+    let slot = (name[0] - 'A').to_u64()
+    let blob: [u8] = ENT_BLOB
+    let at = ENT_AT[slot].to_u64()
+    let stop = ENT_AT[slot + 1].to_u64()
+    while at < stop {
+        let len = blob[at].to_u64()
+        if len == n && blob[at + 1..at + 1 + len].eq(name) {
+            let p = at + 1 + len
+            return (blob[p].to_u32() << 16) | (blob[p + 1].to_u32() << 8) | blob[p + 2].to_u32()
+        }
+        at += len + 4
+    }
+    0
+}
+
+/// Append `raw` with character references decoded and whitespace runs collapsed to one space.
+@overflow(wrap)
+pub fn push_attr_text(mut out: std.bytes.Bytes, raw: [u8]) {
+    let i: u64 = 0
+    let start = out.len()
+    let gap = false
+    while i < raw.len() {
+        let b = raw[i]
+        if is_space(b) {
+            gap = true
+            i += 1
+            continue
+        }
+        if gap && out.len() > start { put(mut out, ' ') }
+        gap = false
+        if b == '&' {
+            let e = decode_entity(raw, i, raw.len())
+            if e.cp != 0 { put_scalar(mut out, e.cp) } else { put(mut out, '&') }
+            i = e.next
+            continue
+        }
+        put(mut out, b)
+        i += 1
+    }
+}
+
+pub fn attr_bytes(raw: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    push_attr_text(mut out, raw)
+    out
+}
+
+pub fn attr_text(raw: [u8]) -> str { attr_bytes(raw).into_str_lossy() }

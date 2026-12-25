@@ -1,1 +1,1 @@
-export { htmlToMarkdown, loadBloodstream, StreamConverter } from './wasm.js'
+export { htmlToMarkdown, interact, StreamConverter } from './wasm.js'

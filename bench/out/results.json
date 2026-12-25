@@ -1,0 +1,471 @@
+{
+  "machine": "Apple M2, 8 cores, 16 GB, darwin 27.0.0, node v24.24.0",
+  "pure": [
+    {
+      "fixture": "wikipedia-small",
+      "bloodstream": 0.09675,
+      "mdream": 0.328083,
+      "bloodstream --minimal": 0.052416,
+      "mdream minimal": 0.436375
+    },
+    {
+      "fixture": "github-markdown-complete",
+      "bloodstream": 0.098834,
+      "mdream": 0.348042,
+      "bloodstream --minimal": 0.064042,
+      "mdream minimal": 0.4115
+    },
+    {
+      "fixture": "wikipedia-largest",
+      "bloodstream": 1.633459,
+      "mdream": 5.444958,
+      "bloodstream --minimal": 1.61775,
+      "mdream minimal": 6.6125
+    },
+    {
+      "fixture": "mdn-array",
+      "bloodstream": 0.124375,
+      "mdream": 0.582959,
+      "bloodstream --minimal": 0.103375,
+      "mdream minimal": 0.578542
+    },
+    {
+      "fixture": "react-learn",
+      "bloodstream": 0.088875,
+      "mdream": 0.371375,
+      "bloodstream --minimal": 0.102167,
+      "mdream minimal": 0.577791
+    },
+    {
+      "fixture": "vuejs-docs",
+      "bloodstream": 0.048625,
+      "mdream": 0.181292,
+      "bloodstream --minimal": 0.044125,
+      "mdream minimal": 0.213667
+    },
+    {
+      "fixture": "nuxt-example",
+      "bloodstream": 0.001125,
+      "mdream": 0.005084,
+      "bloodstream --minimal": 0.001167,
+      "mdream minimal": 0.009125
+    },
+    {
+      "fixture": "wikipedia-medium",
+      "bloodstream": 0.111667,
+      "mdream": 0.362833,
+      "bloodstream --minimal": 0.071541,
+      "mdream minimal": 0.496
+    },
+    {
+      "fixture": "github-docs-large",
+      "bloodstream": 0.079917,
+      "mdream": 0.317417,
+      "bloodstream --minimal": 0.056625,
+      "mdream minimal": 0.489125
+    },
+    {
+      "fixture": "wikipedia-xl",
+      "bloodstream": 1.350292,
+      "mdream": 3.71975,
+      "bloodstream --minimal": 1.251708,
+      "mdream minimal": 4.949417
+    }
+  ],
+  "size": [
+    {
+      "file": "bloodstream.wasm",
+      "raw": 77263,
+      "gzip": 36313
+    },
+    {
+      "file": "bloodstream-interact.wasm (loaded on demand)",
+      "raw": 90091,
+      "gzip": 38928
+    },
+    {
+      "file": "mdream 2.3.0 edge",
+      "raw": 292813,
+      "gzip": 129178
+    },
+    {
+      "file": "mdream 2.3.0 markdown-only",
+      "raw": 235323,
+      "gzip": 103509
+    },
+    {
+      "file": "bloodstream CLI",
+      "raw": 776304,
+      "gzip": 393141
+    }
+  ],
+  "cli": [
+    {
+      "fixture": "wikipedia-small",
+      "bloodstream": 1.8681670000000001,
+      "mdream": 2.303166,
+      "html-to-markdown (Rust)": 9.321417,
+      "html2markdown (Go)": 7.704459,
+      "empty C program": 1.32525
+    },
+    {
+      "fixture": "github-markdown-complete",
+      "bloodstream": 1.8125410000000002,
+      "mdream": 2.362667,
+      "html-to-markdown (Rust)": 13.767667000000001,
+      "html2markdown (Go)": 8.073792,
+      "empty C program": 1.324208
+    },
+    {
+      "fixture": "wikipedia-largest",
+      "bloodstream": 3.611292,
+      "mdream": 8.472584,
+      "html-to-markdown (Rust)": 143.798958,
+      "html2markdown (Go)": 92.68475000000001,
+      "empty C program": 1.3235000000000001
+    },
+    {
+      "fixture": "mdn-array",
+      "bloodstream": 1.9023330000000003,
+      "mdream": 2.584667,
+      "html-to-markdown (Rust)": 13.383583000000002,
+      "html2markdown (Go)": 8.814417,
+      "empty C program": 1.3155000000000001
+    },
+    {
+      "fixture": "react-learn",
+      "bloodstream": 1.8484590000000003,
+      "mdream": 2.353417,
+      "html-to-markdown (Rust)": 13.420833,
+      "html2markdown (Go)": 7.249417,
+      "empty C program": 1.319209
+    },
+    {
+      "fixture": "vuejs-docs",
+      "bloodstream": 1.758291,
+      "mdream": 2.04775,
+      "html-to-markdown (Rust)": 8.984917,
+      "html2markdown (Go)": 5.042667000000001,
+      "empty C program": 1.3246250000000002
+    },
+    {
+      "fixture": "nuxt-example",
+      "bloodstream": 1.6516660000000003,
+      "mdream": 1.709,
+      "html-to-markdown (Rust)": 3.4803750000000004,
+      "html2markdown (Go)": 2.849458,
+      "empty C program": 1.320584
+    }
+  ],
+  "rss": [
+    {
+      "fixture": "wikipedia-small",
+      "bloodstream": 2.453125,
+      "mdream": 2.34375,
+      "html-to-markdown (Rust)": 12.140625,
+      "html2markdown (Go)": 11.34375
+    },
+    {
+      "fixture": "github-markdown-complete",
+      "bloodstream": 2.46875,
+      "mdream": 2.359375,
+      "html-to-markdown (Rust)": 14.703125,
+      "html2markdown (Go)": 11.390625
+    },
+    {
+      "fixture": "wikipedia-largest",
+      "bloodstream": 2.59375,
+      "mdream": 2.6875,
+      "html-to-markdown (Rust)": 61.390625,
+      "html2markdown (Go)": 39.15625
+    },
+    {
+      "fixture": "mdn-array",
+      "bloodstream": 2.46875,
+      "mdream": 2.34375,
+      "html-to-markdown (Rust)": 13.984375,
+      "html2markdown (Go)": 11.734375
+    },
+    {
+      "fixture": "react-learn",
+      "bloodstream": 2.421875,
+      "mdream": 2.28125,
+      "html-to-markdown (Rust)": 15.09375,
+      "html2markdown (Go)": 11.203125
+    },
+    {
+      "fixture": "vuejs-docs",
+      "bloodstream": 2.375,
+      "mdream": 2.21875,
+      "html-to-markdown (Rust)": 12.921875,
+      "html2markdown (Go)": 8.625
+    },
+    {
+      "fixture": "nuxt-example",
+      "bloodstream": 2.125,
+      "mdream": 2.125,
+      "html-to-markdown (Rust)": 9,
+      "html2markdown (Go)": 6.640625
+    }
+  ],
+  "stream": [
+    {
+      "fixture": "wikipedia-small",
+      "bloodstream (WASM)": 0.3214589999988675,
+      "mdream (native addon)": 0.717333000007784,
+      "@mdream/js": 4.64658299999428
+    },
+    {
+      "fixture": "github-markdown-complete",
+      "bloodstream (WASM)": 0.35962500001187436,
+      "mdream (native addon)": 1.2300410000025295,
+      "@mdream/js": 6.827709000004688
+    },
+    {
+      "fixture": "wikipedia-largest",
+      "bloodstream (WASM)": 4.247625000003609,
+      "mdream (native addon)": 9.749416000006022,
+      "@mdream/js": 82.53320799999346
+    },
+    {
+      "fixture": "mdn-array",
+      "bloodstream (WASM)": 0.3416250000009313,
+      "mdream (native addon)": 1.1446670000004815,
+      "@mdream/js": 7.265708000006271
+    },
+    {
+      "fixture": "react-learn",
+      "bloodstream (WASM)": 0.2589169999992009,
+      "mdream (native addon)": 0.9310419999965234,
+      "@mdream/js": 6.015665999992052
+    },
+    {
+      "fixture": "vuejs-docs",
+      "bloodstream (WASM)": 0.14170900000317488,
+      "mdream (native addon)": 0.426458999994793,
+      "@mdream/js": 2.834499999997206
+    },
+    {
+      "fixture": "nuxt-example",
+      "bloodstream (WASM)": 0.007749999989755452,
+      "mdream (native addon)": 0.01129199999559205,
+      "@mdream/js": 0.07979099999647588
+    }
+  ],
+  "rust": [
+    {
+      "fixture": "wikipedia-small",
+      "fast_html2md": 1.652417,
+      "html2md-rs": 1.401458,
+      "html_to_markdown": 2.239,
+      "htmd": 2.665583,
+      "mdka": 3.513834,
+      "html2md": 3.563833
+    },
+    {
+      "fixture": "github-markdown-complete",
+      "fast_html2md": 1.421709,
+      "html2md-rs": 1.644458,
+      "html_to_markdown": 3.468292,
+      "htmd": 4.639208,
+      "mdka": 5.134708,
+      "html2md": 5.764709
+    },
+    {
+      "fixture": "wikipedia-largest",
+      "fast_html2md": 19.322,
+      "html2md-rs": 18.471042,
+      "html_to_markdown": 25.793542,
+      "htmd": 31.403833,
+      "mdka": 45.007792,
+      "html2md": "gave up after 30 s"
+    },
+    {
+      "fixture": "mdn-array",
+      "fast_html2md": 1.705667,
+      "html2md-rs": 1.601959,
+      "html_to_markdown": 2.727125,
+      "htmd": 3.076167,
+      "mdka": 4.25875,
+      "html2md": 3.722417
+    },
+    {
+      "fixture": "react-learn",
+      "fast_html2md": 1.368333,
+      "html2md-rs": 1.752375,
+      "html_to_markdown": 2.594875,
+      "htmd": 2.905417,
+      "mdka": 4.162834,
+      "html2md": 3.568833
+    },
+    {
+      "fixture": "vuejs-docs",
+      "fast_html2md": 0.700917,
+      "html2md-rs": 0.87375,
+      "html_to_markdown": 1.441,
+      "htmd": 1.599167,
+      "mdka": 2.031125,
+      "html2md": 1.920833
+    },
+    {
+      "fixture": "nuxt-example",
+      "fast_html2md": 0.0285,
+      "html2md-rs": 0.016583,
+      "html_to_markdown": 0.028584,
+      "htmd": 0.041083,
+      "mdka": 0.053416,
+      "html2md": 0.048333
+    }
+  ],
+  "js": [
+    {
+      "fixture": "wikipedia-small",
+      "bloodstream (WASM)": 0.3230000000039581,
+      "mdream (WASM)": 0.7848340000055032,
+      "mdream (native addon)": 0.7170419999965816,
+      "@mdream/js": 3.8300000000017462,
+      "html-to-markdown (native addon)": 7.387249999999767,
+      "turndown + GFM": 12.920500000000175,
+      "node-html-markdown": 14.021417000003566,
+      "rehype-remark": 35.869542000000365
+    },
+    {
+      "fixture": "github-markdown-complete",
+      "bloodstream (WASM)": 0.275166999999783,
+      "mdream (WASM)": 1.0692909999997937,
+      "mdream (native addon)": 1.1942909999997937,
+      "@mdream/js": 5.870958999999857,
+      "html-to-markdown (native addon)": 13.204458000000159,
+      "turndown + GFM": 16.228374999998778,
+      "node-html-markdown": 17.781957999999577,
+      "rehype-remark": 46.99799999999959
+    },
+    {
+      "fixture": "wikipedia-largest",
+      "bloodstream (WASM)": 3.98662499999773,
+      "mdream (WASM)": 11.013166999997338,
+      "mdream (native addon)": 9.683375000000524,
+      "@mdream/js": 75.00170799999614,
+      "html-to-markdown (native addon)": 153.91495900000155,
+      "turndown + GFM": 278.432249999998,
+      "node-html-markdown": 12949.431832999995,
+      "rehype-remark": 858.0057499999966
+    },
+    {
+      "fixture": "mdn-array",
+      "bloodstream (WASM)": 0.3266250000015134,
+      "mdream (WASM)": 1.2047920000040904,
+      "mdream (native addon)": 1.0962080000026617,
+      "@mdream/js": 6.36141700000735,
+      "html-to-markdown (native addon)": 7.925457999997889,
+      "turndown + GFM": 16.20875000000524,
+      "node-html-markdown": 39.31974999999511,
+      "rehype-remark": 53.309957999998005
+    },
+    {
+      "fixture": "react-learn",
+      "bloodstream (WASM)": 0.2152090000017779,
+      "mdream (WASM)": 0.8941670000058366,
+      "mdream (native addon)": 0.89208299999882,
+      "@mdream/js": 5.305791000006138,
+      "html-to-markdown (native addon)": 12.966749999992317,
+      "turndown + GFM": 19.174417000001995,
+      "node-html-markdown": 11.387374999991152,
+      "rehype-remark": 42.965500000005704
+    },
+    {
+      "fixture": "vuejs-docs",
+      "bloodstream (WASM)": 0.12608299999556039,
+      "mdream (WASM)": 0.42104199998721015,
+      "mdream (native addon)": 0.4162500000093132,
+      "@mdream/js": 2.6292079999984708,
+      "html-to-markdown (native addon)": 6.39741600000707,
+      "turndown + GFM": 9.38008400000399,
+      "node-html-markdown": 3.7782920000026934,
+      "rehype-remark": 25.584875000000466
+    },
+    {
+      "fixture": "nuxt-example",
+      "bloodstream (WASM)": 0.005541999998968095,
+      "mdream (WASM)": 0.015333000003010966,
+      "mdream (native addon)": 0.007499999992433004,
+      "@mdream/js": 0.08250000000407454,
+      "html-to-markdown (native addon)": 0.03795899999386165,
+      "turndown + GFM": 0.1668749999953434,
+      "node-html-markdown": 0.04995799998869188,
+      "rehype-remark": 0.5938329999917187
+    }
+  ],
+  "tokens": [
+    {
+      "fixture": "wikipedia-small",
+      "html": 47332,
+      "bloodstream": 14428,
+      "bloodstream --minimal": 4108,
+      "mdream": 14486,
+      "mdream minimal": 12255,
+      "turndown + GFM": 20965,
+      "node-html-markdown": 15731
+    },
+    {
+      "fixture": "github-markdown-complete",
+      "html": 117324,
+      "bloodstream": 9813,
+      "bloodstream --minimal": 6027,
+      "mdream": 9783,
+      "mdream minimal": 6152,
+      "turndown + GFM": 70954,
+      "node-html-markdown": 9839
+    },
+    {
+      "fixture": "wikipedia-largest",
+      "html": 611333,
+      "bloodstream": 355861,
+      "bloodstream --minimal": 297677,
+      "mdream": 353573,
+      "mdream minimal": 340573,
+      "turndown + GFM": 488086,
+      "node-html-markdown": 382626
+    },
+    {
+      "fixture": "mdn-array",
+      "html": 64855,
+      "bloodstream": 20353,
+      "bloodstream --minimal": 15572,
+      "mdream": 22714,
+      "mdream minimal": 16775,
+      "turndown + GFM": 20770,
+      "node-html-markdown": 22102
+    },
+    {
+      "fixture": "react-learn",
+      "html": 93308,
+      "bloodstream": 5911,
+      "bloodstream --minimal": 4258,
+      "mdream": 6341,
+      "mdream minimal": 4436,
+      "turndown + GFM": 19414,
+      "node-html-markdown": 5912
+    },
+    {
+      "fixture": "vuejs-docs",
+      "html": 43239,
+      "bloodstream": 4393,
+      "bloodstream --minimal": 2728,
+      "mdream": 4619,
+      "mdream minimal": 2797,
+      "turndown + GFM": 11905,
+      "node-html-markdown": 4401
+    },
+    {
+      "fixture": "nuxt-example",
+      "html": 946,
+      "bloodstream": 288,
+      "bloodstream --minimal": 288,
+      "mdream": 288,
+      "mdream minimal": 334,
+      "turndown + GFM": 516,
+      "node-html-markdown": 292
+    }
+  ]
+}

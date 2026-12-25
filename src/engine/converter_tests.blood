@@ -1,143 +1,201 @@
 namespace bloodstream.engine
 
-fn md(html: str) -> str {
-    html_to_markdown_str(html, bloodstream.Options.default())
+// Exact-output tests. `both` also converts the input one byte at a time and in small chunks, so
+// every case here is a streaming test too.
+
+pub fn same(got: str, want: str) needs { std.test.Asserts } { std.test.assert_eq_str("output", got, want) }
+
+fn both(html: str, opts: bloodstream.Options, want: str) needs { std.test.Asserts } {
+    same(html_to_markdown(html, opts), want)
+    for size in [1u64, 3, 7] { same(streamed(html, opts, size), want) }
 }
 
-fn md_min(html: str) -> str {
-    html_to_markdown_str(html, bloodstream.Options.minimal_preset())
+fn streamed(html: str, opts: bloodstream.Options, size: u64) -> str {
+    let data: [u8] = html
+    let c = StreamConverter.new(opts.clone())
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < data.len() {
+        let end = std.num.min(i + size, data.len())
+        c.push(data[i..end])
+        c.take(mut out)
+        i = end
+    }
+    c.end("")
+    c.take(mut out)
+    if opts.frontmatter {
+        let front = frontmatter(c.meta)
+        front.push_bytes(out.view_of())
+        return front.into_str_lossy()
+    }
+    out.into_str_lossy()
 }
 
-test "heading and paragraph" {
-    let out = md("<h1>Hello</h1><p>World</p>")
-    assert out.contains("# Hello")
-    assert out.contains("World")
+fn md(html: str, want: str) needs { std.test.Asserts } { both(html, bloodstream.Options {}, want) }
+fn min(html: str, want: str) needs { std.test.Asserts } { both(html, bloodstream.Options { minimal: true }, want) }
+
+test "headings and paragraphs" {
+    md("<h1>Hello <em>big</em></h1><p>World</p>", "# Hello *big*\n\nWorld\n")
+    md("<h2></h2><h6>x</h6>", "###### x\n")
+    md("<h1>a<h2>b", "# a\n\n## b\n")
+    md("<a href=/x><h3>Card</h3><p>text</p></a>", "### [Card](/x)\n\ntext\n")
 }
 
-test "bold italic strike inline code" {
-    let out = md("<p><strong>bold</strong> <em>italic</em> <del>gone</del> <code>x</code></p>")
-    assert out.contains("**bold**")
-    assert out.contains("*italic*")
-    assert out.contains("~~gone~~")
-    assert out.contains("`x`")
+test "text before the first block" {
+    md("plain", "plain\n")
+    md("plain<p>x", "plain\n\nx\n")
+    md("<b>a</b><p>x", "**a**\n\nx\n")
 }
 
-test "fenced code keeps language" {
-    let out = md("<pre><code class=\"language-rust\">fn main() {}</code></pre>")
-    assert out.contains("```rust")
-    assert out.contains("fn main() {}")
+test "emphasis" {
+    md("<p><strong>b</strong> <em>i</em> <del>d</del> <code>c</code></p>", "**b** *i* ~~d~~ `c`\n")
+    md("<p><b> sp </b>x</p>", "**sp** x\n")
+    md("<b>a</b><b>b</b>", "**ab**\n")
+    md("<em>a</em><em>b</em> <del>c</del><del>d</del>", "*ab* ~~cd~~\n")
+    md("<kbd>Ctrl</kbd><kbd>K</kbd>", "`CtrlK`\n")
+    md("<code>a`b</code><code>c</code>", "``a`bc``\n")
+    md("<code>`</code><code>c</code><code>``</code>", "``` `c`` ```\n")
+    md("<b>a<b>b</b>c</b>", "**abc**\n")
+    md("<b></b><i> </i>x", "x\n")
+    md("<b>a<p>b</b>c", "**a**\n\n**b**c\n")
+    md("x<sup>2</sup> H<sub>2</sub>O <q>hi</q>", "x<sup>2</sup> H<sub>2</sub>O \"hi\"\n")
 }
 
-test "unordered nested lists" {
-    let out = md("<ul><li>one</li><li>two<ul><li>nested</li></ul></li></ul>")
-    assert out.contains("- one")
-    assert out.contains("- two")
-    assert out.contains("nested")
+test "line breaks and rules" {
+    md("<p>a<br>b<br><br>c</p><hr><p>d</p>", "a  \nb\n\nc\n\n---\n\nd\n")
 }
 
-test "ordered list" {
-    let out = md("<ol><li>alpha</li><li>beta</li></ol>")
-    assert out.contains("1. alpha")
-    assert out.contains("2. beta")
+test "code keeps its text and widens its fence" {
+    md("<pre><code class=\"hljs language-rust\">fn main() {}\n\n  x &lt; y</code></pre>", "```rust\nfn main() {}\n\n  x < y\n```\n")
+    md("<pre>a\n```\nb</pre>", "````\na\n```\nb\n````\n")
+    md("<code>x`y</code> <code>`</code>", "``x`y`` `` ` ``\n")
+    md("<code>a*b_c &amp;lt;</code>", "`a*b_c &lt;`\n")
+    md("<code>a <code>b</code><p>c</code>", "`a b`\n\n`c`\n")
 }
 
-test "task list" {
-    let out = md("<ul><li><input type=\"checkbox\" checked> done</li><li><input type=\"checkbox\"> todo</li></ul>")
-    assert out.contains("[x]")
-    assert out.contains("[ ]")
+test "lists" {
+    md("<ul><li>one</li><li>two<ul><li>nested</li></ul></li></ul>", "- one\n- two\n  - nested\n")
+    md("<ol start=3><li>a</li><li>b<pre>x\ny</pre></li></ol>", "3. a\n4. b\n\n   ```\n   x\n   y\n   ```\n")
+    md("<ul><li>a<li>b</ul>c", "- a\n- b\n\nc\n")
+    // Only a list starting at 1 may interrupt a paragraph.
+    md("<ul><li>a<ol start=7><li>b</ol></ul>", "- a\n\n  7. b\n")
+    md("<ul><li><p>a</p><p>b</p></li></ul>", "- a\n\n  b\n")
 }
 
-test "blockquote" {
-    let out = md("<blockquote><p>quoted</p></blockquote>")
-    assert out.contains("quoted")
+test "task lists" {
+    md("<ul><li><input type=checkbox checked> done</li><li><input type=\"checkbox\"> todo</li></ul>", "- [x] done\n- [ ] todo\n")
+    md("<p><input type=checkbox> no</p>", "no\n")
 }
 
-test "horizontal rule" {
-    let out = md("<p>a</p><hr><p>b</p>")
-    assert out.contains("---")
+test "quotes" {
+    md("<blockquote><p>a</p><blockquote>b</blockquote><ul><li>c</ul></blockquote><p>d", "> a\n>\n> > b\n>\n> - c\n\nd\n")
+}
+
+test "tables" {
+    md("<table><thead><tr><th align=left>L<th style=\"text-align:center\">C<th align=\"right\">R</thead><tr><td>a|b<td><a href=\"/x\">l</a> <code>p|q</code><td>1<br>2</table>",
+        "| L | C | R |\n| :--- | :---: | ---: |\n| a\\|b | [l](/x) `p\\|q` | 1<br>2 |\n")
+    md("<table><tr><th colspan=2>w</th></tr><tr><td>a</td></tr></table>", "| w | |\n| --- | --- |\n| a | |\n")
+    md("<table><tr><td>1<td><table><tr><td>in<td>ner</table></table>z", "| 1 | in ner |\n| --- | --- |\n\nz\n")
+    md("<table><tr><td></td></tr></table>x", "x\n")
+    // Text that is in a row but in no cell is kept.
+    md("<table><tr><td>d</td>e</tr></table>", "| d |e |\n| --- | --- |\n")
+    md("<code><table><tr><th></th>x", "| |`x` |\n| --- | --- |\n")
 }
 
 test "links and images" {
-    let out = md("<p><a href=\"https://example.com\">ex</a> <img src=\"/a.png\" alt=\"pic\"></p>")
-    assert out.contains("[ex](https://example.com)")
-    assert out.contains("![pic](/a.png)")
+    md("<a href=\"/x\" title='a \"b\"'>l</a>", "[l](/x \"a \\\"b\\\"\")\n")
+    md("<a href=\"u (1).html\">s</a> <a href=\"x(1\">t</a>", "[s](u%20(1).html) [t](x\\(1)\n")
+    md("<a href=\"?a=1&amp;b=2\">q</a>", "[q](?a=1&b=2)\n")
+    md("<a href=\"javascript:x()\">j</a> <a>n</a> <a href=\"/e\"></a>", "j n\n")
+    md("<a href=/a>x<a href=/b>y</a>", "[x](/a)[y](/b)\n")
+    md("<img src=\"a.png\" alt=\"A [x]\"><img src=\"data:image/gif;base64,xx\" data-src=\"real.png\" alt=lazy>", "![A \\[x\\]](a.png)![lazy](real.png)\n")
 }
 
-test "gfm table alignment and pipe escape" {
-    let html = "<table><tr><th align=\"left\">A</th><th align=\"center\">B</th><th align=\"right\">C</th></tr><tr><td>1|x</td><td>2</td><td>3</td></tr></table>"
-    let out = md(html)
-    assert out.contains("| A | B | C |")
-    assert out.contains(":---:")
-    assert out.contains("1\\|x")
+test "relative links resolve against the origin" {
+    let o = bloodstream.Options { origin: bytes_of("https://e.com/docs/a/i.html?q#h") }
+    both("<a href=\"../b#f\">a</a> <a href=\"/r\">b</a> <a href=\"//c.d/y\">c</a> <a href=\"k\">d</a>", o,
+        "[a](https://e.com/docs/b#f) [b](https://e.com/r) [c](https://c.d/y) [d](https://e.com/docs/a/k)\n")
+    both("<a href=\"#t\">a</a> <a href=\"mailto:a@b\">b</a> <a href=\"../../../../x\">c</a>", o, "[a](#t) [b](mailto:a@b) [c](https://e.com/x)\n")
 }
 
-test "entities amp and hex" {
-    let out = md("<p>A &amp; B &#x21; &#33;</p>")
-    assert out.contains("A & B ! !")
+test "text that looks like Markdown is escaped" {
+    md("<p>1. a</p><p># b</p><p>- c</p><p>&gt; d</p>", "1\\. a\n\n\\# b\n\n\\- c\n\n\\> d\n")
+    md("a * b *c* snake_case _x_ `t` [l](u)", "a * b \\*c\\* snake_case \\_x\\_ \\`t\\` [l\\](u)\n")
+    md("&lt;b&gt; &amp;amp; 2 &lt; 3", "\\<b> \\&amp; 2 < 3\n")
 }
 
-test "comments and cdata" {
-    let out = md("<p>keep<!-- hide --></p><![CDATA[raw]]>")
-    assert out.contains("keep")
-    assert !out.contains("hide")
-    assert out.contains("raw")
+test "entities" {
+    md("&Eacute;&eacute;&notin;&#8364;&#x80;&#x1F600;&hellip;", "Éé∉€€😀…\n")
+    md("&bogus; AT&T &copy &#0; a&nbsp;b&shy;c", "&bogus; AT&T © � a bc\n")
 }
 
-test "unclosed tags still emit text" {
-    let out = md("<h1>Open<p>para<strong>bold")
-    assert out.contains("Open")
-    assert out.contains("para")
-    assert out.contains("bold")
+test "malformed markup" {
+    md("<p>unclosed <b>bold<p>next</b> <i>it", "unclosed **bold**\n\n**next** *it*\n")
+    md("</p></b></table>x</li>", "x\n")
+    md("a < b <3 <", "a < b <3 <\n")
+    md("x<p", "x\n")
+    md("x<!-- never closed <p>y", "x\n")
+    md("<!-->a<!--->b<!-- > -->c<!doctype html><?php x ?>d", "abcd\n")
+    md("<a title=\"a>b\" href='/x'>y</a>", "[y](/x \"a>b\")\n")
+    md("<![CDATA[<raw> & x]]>", "\\<raw> & x\n")
+    md("<P>UP</P><DIV>x", "UP\n\nx\n")
+    md("", "")
 }
 
-test "void br and img without close" {
-    let out = md("<p>a<br>b<img src=\"x.png\" alt=\"x\"></p>")
-    assert out.contains("a")
-    assert out.contains("b")
-    assert out.contains("![x](x.png)")
+test "scripts, styles and icons never leak" {
+    md("<script>if (a<b) \"</p>\"</script><style>p{}</style><svg><title>t</title></svg><!-- c --><p>ok</p><template>t</template>", "ok\n")
+    md("<script>x</scripty></script>ok", "ok\n")
+    md("<textarea><b>x</textarea>", "\\<b>x\n")
 }
 
-test "script and style dropped" {
-    let out = md("<p>visible</p><script>secret()</script><style>p{}</style>")
-    assert out.contains("visible")
-    assert !out.contains("secret")
-    assert !out.contains("p{}")
+test "invalid UTF-8 is replaced and a BOM is dropped" {
+    let bad: [u8] = b"<p>caf\xe9 ok"
+    same(html_to_markdown(bad, bloodstream.Options {}), "caf\u{FFFD} ok\n")
+    let bom: [u8] = b"\xEF\xBB\xBF<p>x"
+    same(html_to_markdown(bom, bloodstream.Options {}), "x\n")
 }
 
-test "streaming across tag boundary" {
-    let c = StreamConverter.new(bloodstream.Options.default())
-    c.push("<h1>Hel")
-    c.push("lo</h1><p>Wor")
-    c.push("ld</p>")
-    let out = c.finish()
-    assert out.contains("# Hello")
-    assert out.contains("World")
+test "deep nesting is bounded" {
+    let b = std.bytes.Bytes.new()
+    for _ in 0..20000 { b.push_str("<blockquote><b><ul><li>") }
+    b.push_byte('x')
+    let out = html_to_markdown(b.view_of(), bloodstream.Options {})
+    assert out.contains("x")
+    assert out.len() < 100000
 }
 
-test "streaming entity split" {
-    let c = StreamConverter.new(bloodstream.Options.default())
-    c.push("<p>A &am")
-    c.push("p; B</p>")
-    let out = c.finish()
-    assert out.contains("A & B")
+test "minimal keeps main and drops chrome" {
+    min("<header>h</header><nav>n</nav><main><h1>T</h1><nav>x<nav>y</nav>z</nav><p hidden>h</p><p class=\"a noprint\">np</p><p>body</p></main><footer>f</footer>", "# T\n\nbody\n")
+    min("<nav>n</nav><p>no main</p><footer>f</footer>", "no main\n")
+    min("<p>before</p><main></main><p>after", "before\n\nafter\n")
+    min("<main>a</main><main>b</main>", "a\n")
+    min("<div role=navigation>n</div><div aria-hidden=true>h</div><div style=\"display: none\">d</div>x", "x\n")
 }
 
-test "frontmatter extracts title and description" {
-    let html = "<html><head><title>Doc</title><meta name=\"description\" content=\"About\"><link rel=\"canonical\" href=\"https://ex.test/a\"></head><body><p>Hi</p></body></html>"
-    let opts = bloodstream.Options { frontmatter: true }
-    let out = html_to_markdown_str(html, opts)
-    assert out.contains("title: Doc")
-    assert out.contains("description: About")
-    assert out.contains("canonical:")
-    assert out.contains("https://ex.test/a")
-    assert out.contains("Hi")
+test "minimal spends fewer tokens" {
+    min("<a href=\"#top\">f</a> <a href=\"/x?utm_source=a&id=1&fbclid=2\" title=t>l</a>", "f [l](/x?id=1)\n")
+    min("x<sup>2</sup> 10<sup>-5</sup> 1<sup>st</sup>", "x^2 10^-5 1st\n")
+    min("<table><tr><td>a<td>b</table><img src=x>", "| a | b |\n|---|---|\n")
 }
 
-test "minimal strips nav and tracking params" {
-    let html = "<nav>Menu</nav><p><a href=\"https://ex.test/?utm_source=x&id=1\">Go</a></p><footer>End</footer>"
-    let out = md_min(html)
-    assert !out.contains("Menu")
-    assert !out.contains("End")
-    assert out.contains("id=1")
-    assert !out.contains("utm_source")
+fn selectors(s: str) -> Vec<bloodstream.Selector> {
+    let .Some(v) = bloodstream.parse_selectors(s) else { return [] }
+    v
+}
+
+test "exclude and include selectors" {
+    let ex = bloodstream.Options { exclude: selectors(".ad, [data-a=1], p#x, aside") }
+    both("<p class=\"ad x\">1</p><p id=x>2</p><div id=x>3</div><div data-a=\"1\">4</div><aside>5</aside><p>6", ex, "3\n\n6\n")
+    let inc = bloodstream.Options { minimal: true, include: selectors("nav#keep") }
+    both("<nav id=keep>n</nav><nav>m</nav><p>t</p>", inc, "n\n\nt\n")
+    assert bloodstream.parse_selectors("a > b") is .None
+    assert bloodstream.parse_selectors("[x") is .None
+}
+
+test "frontmatter is valid YAML in a fixed order" {
+    let o = bloodstream.Options { frontmatter: true }
+    both("<head><title>A \"b\" &amp; c: d</title><meta name=description content=\"D\"><link rel=canonical href=\"https://e/x\"><meta property=\"og:title\" content=\"A &quot;b&quot; & c: d\"><meta property=\"og:type\" content=\"article\"></head><p>x", o,
+        "---\ntitle: \"A \\\"b\\\" & c: d\"\ndescription: \"D\"\ncanonical: \"https://e/x\"\n\"og:type\": \"article\"\n---\n\nx\n")
+    both("<svg><title>icon</title></svg><meta property=og:title content=T><p>x", o, "---\ntitle: \"T\"\n---\n\nx\n")
+    both("<p>x", o, "x\n")
 }

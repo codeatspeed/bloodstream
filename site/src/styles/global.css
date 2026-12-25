@@ -1,0 +1,107 @@
+/* An anatomical plate: ink on cool paper, veins in blue, arteries in red. Blue is what goes in, HTML
+   and other converters. Red is only ever what bloodstream gives back. */
+:root {
+  --paper: #eef1f6;
+  --edge: #b7c1d6;
+  --ink: #111a33;
+  --soft: #46526f;
+  --vein: #3f5fc0;
+  --vein-rgb: 63 95 192;
+  --blood: #c4122f;
+  --on-vein: #ffffff;
+  --cell: #0d1428;
+  --cell-ink: #d9e0f1;
+  --cell-soft: #8e9bbd;
+  --cell-blood: #ff6275;
+  color-scheme: light;
+  --wide: 78rem;
+  --pad: clamp(1.1rem, 4vw, 3.5rem);
+  --mono: "Commit Mono", ui-monospace, monospace;
+}
+:root[data-theme="dark"] {
+  --paper: #0b1122;
+  --edge: #303d60;
+  --ink: #eef2fb;
+  --soft: #a3aeca;
+  --vein: #7f9cf0;
+  --vein-rgb: 127 156 240;
+  --blood: #ff4a60;
+  --on-vein: #0b1122;
+  --cell: #050914;
+  color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { background: var(--paper); scroll-behavior: smooth; }
+body {
+  margin: 0;
+  color: var(--ink);
+  background: var(--paper);
+  font: 400 1.0625rem/1.55 "Archivo Variable", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+h1, h2 { margin: 0; font-weight: 740; font-stretch: 68%; letter-spacing: -0.012em; line-height: 0.94; text-wrap: balance; }
+h2 { font-size: clamp(2.3rem, 5.4vw, 4.4rem); }
+h3 { margin: 0; font-size: 1.3rem; font-weight: 640; font-stretch: 88%; line-height: 1.2; }
+p { margin: 0; text-wrap: pretty; }
+a { color: inherit; text-underline-offset: 0.2em; text-decoration-thickness: 1px; }
+a:hover { color: var(--blood); }
+code, pre, kbd, samp, textarea { font-family: var(--mono); font-size: 0.875em; font-variant-ligatures: none; }
+button, input, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--vein); outline-offset: 3px; }
+::selection { background: var(--vein); color: var(--on-vein); }
+
+.wrap { width: 100%; max-width: calc(var(--wide) + 2 * var(--pad)); margin-inline: auto; padding-inline: var(--pad); }
+section.wrap { padding-block: clamp(3.5rem, 7vw, 6.5rem); }
+.lede { max-width: 38rem; margin-top: 1.4rem; font-size: clamp(1.08rem, 1.5vw, 1.25rem); line-height: 1.5; color: var(--soft); }
+.lede strong { color: var(--ink); font-weight: 600; }
+
+/* One of several. */
+.pick { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.pick button { padding: 0.45rem 0.95rem; background: none; border: 1px solid var(--edge); border-radius: 2px; cursor: pointer; }
+.pick button:hover { border-color: var(--ink); }
+.pick button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+
+/* Program output. */
+.cell { background: var(--cell); color: var(--cell-ink); border-radius: 3px; }
+.cell pre { margin: 0; padding: 1rem 1.15rem 1.15rem; overflow-x: auto; font-size: 0.8125rem; line-height: 1.6; tab-size: 2; }
+.cell .loc { color: var(--cell-soft); }
+
+/* Added by scripts/copy.ts. */
+.copy { position: relative; }
+.copy > pre { padding-right: 5.4rem !important; }
+.copy > button { position: absolute; top: 0.6rem; right: 0.6rem; padding: 0.25rem 0.7rem; border: 0; border-radius: 2px; background: #26304c; color: var(--cell-ink); font-size: 0.85rem; cursor: pointer; }
+.copy > button:hover { background: var(--cell-blood); color: #16060a; }
+
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+/* Markdown, and how it reads. The preview takes its colours from what it is in. */
+[hidden] { display: none !important; }
+.view { display: inline-flex; flex: none; gap: 2px; padding: 2px; border-radius: 3px; background: rgb(127 140 180 / 0.25); }
+.view button { padding: 0.2rem 0.65rem; border: 0; border-radius: 2px; background: none; font-size: 0.85rem; line-height: 1.4; cursor: pointer; }
+.view button:hover { background: rgb(127 140 180 / 0.3); }
+.view button[aria-pressed="true"] { background: #d9e0f1; color: #0d1428; }
+.md { overflow: auto; font-size: 1rem; line-height: 1.55; overflow-wrap: break-word; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md :is(p, ul, ol, pre, table, blockquote, hr) { margin: 0.8em 0; }
+.md :is(h1, h2, h3, h4, h5, h6) { margin: 1.3em 0 0.5em; font-size: 1.05rem; font-weight: 680; font-stretch: 88%; letter-spacing: 0; line-height: 1.2; }
+.md h1 { font-size: 1.75rem; }
+.md h2 { font-size: 1.4rem; }
+.md h3 { font-size: 1.18rem; }
+.md :is(ul, ol) { padding-left: 1.5em; }
+.md li > :is(ul, ol, p) { margin: 0.2em 0; }
+.md a:hover { color: inherit; text-decoration-thickness: 2px; }
+.md .to { text-decoration: underline dotted; text-underline-offset: 0.2em; }
+.md .picture { display: inline-block; padding: 0.1em 0.6em; border: 1px dashed; border-radius: 2px; font-size: 0.85em; opacity: 0.75; }
+.md code { padding: 0.1em 0.35em; border-radius: 2px; background: rgb(127 140 180 / 0.25); }
+.md pre { padding: 0.8rem 1rem; border-radius: 2px; background: rgb(127 140 180 / 0.18); overflow-x: auto; font-size: 0.85rem; white-space: pre; }
+.md pre code { padding: 0; background: none; font-size: inherit; }
+.md blockquote { padding-left: 1em; border-left: 3px solid; }
+.md table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; }
+.md :is(th, td) { padding: 0.35em 0.8em; border: 1px solid rgb(127 140 180 / 0.5); text-align: left; }
+.md [align="right"] { text-align: right; }
+.md [align="center"] { text-align: center; }
+.md hr { border: 0; border-top: 1px solid; opacity: 0.4; }
+.md .cut { display: flex; align-items: center; gap: 0.8em; font-size: 0.85rem; opacity: 0.7; }
+.md .cut::after { content: ""; flex: 1; border-top: 1px dashed; }

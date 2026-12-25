@@ -1,0 +1,93 @@
+---
+import Flow from "../components/Flow.astro";
+import Footer from "../components/Footer.astro";
+import Header from "../components/Header.astro";
+import Race from "../components/Race.astro";
+import Session from "../components/Session.astro";
+import flow from "../data/flow.json";
+import { ms, row } from "../data/results";
+import raw from "../../../bench/out/results.json";
+import Page from "../layouts/Page.astro";
+const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
+const kb = (n: number) => Math.round(n / 1000);
+const wasm = raw.size[0], tokens = row("tokens", flow.page), took = row("pure", flow.page)["bloodstream --minimal"] as number;
+const fewer = 100 * (1 - (tokens["bloodstream --minimal"] as number) / (tokens.html as number));
+---
+<Page title="bloodstream: HTML to Markdown in one pass" description="bloodstream turns HTML into clean Markdown for language models. One pass, no DOM, no dependencies: a native command line program and a 77 KB WASM module.">
+  <header>
+    <div class="wrap">
+      <Header />
+      <div class="open">
+        <h1>Keep the words. Lose the HTML.</h1>
+        <div class="side">
+          <p class="lede">bloodstream turns web pages into clean Markdown for language models and docs. It reads the page once, builds no DOM, and writes Markdown while the HTML is still arriving.</p>
+          <p class="go"><a class="main" href={`${base}playground/`}>Try it on your HTML</a><a href="#build">Build it</a></p>
+        </div>
+      </div>
+    </div>
+    <Flow>GitHub’s guide to Markdown, drawn to scale. {kb(flow.html)} KB of HTML go in and {kb(flow.markdown)} KB of Markdown come out, <strong>{fewer.toFixed(0)}% fewer tokens</strong> in {ms(took)} with <code style="white-space:nowrap">--minimal</code>.</Flow>
+  </header>
+  <main>
+    <Race />
+    <section class="wrap" id="use">
+      <h2>One page, five answers</h2>
+      <p class="lede">Take everything, only the content, or a list of what can be clicked. This is real output.</p>
+      <div class="session-box"><Session /></div>
+    </section>
+    <section class="wrap facts" aria-label="What to expect">
+      <dl>
+        <div><dt>No text goes missing</dt><dd>Every test page is converted, rendered back and compared word by word with what a browser’s parser sees. <a href={`${base}benchmarks/#is-any-text-lost`}>None of the words in the content are lost</a>.</dd></div>
+        <div><dt>{(wasm.raw / 1000).toFixed(0)} KB of WASM</dt><dd>{(wasm.gzip / 1000).toFixed(0)} KB compressed. The module has no imports, so it runs in browsers, workers, Node, Bun and Deno.</dd></div>
+        <div><dt>Memory stays flat</dt><dd>It keeps the open elements and not the page. Turning 1.8 MB of HTML into Markdown takes {(row("rss", "wikipedia-largest").bloodstream as number).toFixed(1)} MiB in all. <a href={`${base}how-it-works/`}>How it works</a></dd></div>
+        <div><dt>Chunks at the right places</dt><dd><code>--split</code> cuts at headings, then blocks, then sentences. It never cuts a table or a code block.</dd></div>
+      </dl>
+    </section>
+    <section class="wrap" id="build">
+      <h2>Build it from source</h2>
+      <div class="cols">
+        <div>
+          <div class="cell"><pre data-copy tabindex="0" aria-label="Build commands"><span class="loc">$</span> git clone https://github.com/codeatspeed/bloodstream
+<span class="loc">$</span> cd bloodstream
+<span class="loc">$</span> sh scripts/build.sh
+<span class="loc">$</span> curl -s https://example.com | dist/bloodstream --minimal</pre></div>
+          <p>You need <a href="https://github.com/anomalyco/blood">Blood</a> 0.0.22 and LLVM. There is no package or download yet. <a href={`${base}guide/`}>Read the guide</a></p>
+        </div>
+        <ul>
+          <li><strong>It is early.</strong> Blood is a pre-alpha language, so expect rough edges.</li>
+          <li><strong>Only the Apple silicon program has been built.</strong> The WASM module runs everywhere else.</li>
+          <li><strong>It does not run scripts.</strong> A page that builds itself in the browser has to be rendered first.</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+  <Footer big />
+</Page>
+
+<script>
+  import "../scripts/copy";
+</script>
+
+<style>
+  .open { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1.8rem 3rem; padding-block: clamp(2.2rem, 5vw, 4rem) clamp(2.2rem, 4vw, 3.2rem); }
+  h1 { flex: 1 1 32rem; max-width: 6.2em; font-size: clamp(3.4rem, 9.6vw, 8.4rem); line-height: 0.86; }
+  .side { flex: 0 1 27rem; }
+  .side .lede { margin: 0; }
+  .go { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1.6rem; margin-top: 1.5rem; }
+  .go .main { padding: 0.7rem 1.3rem; border-radius: 2px; background: var(--ink); color: var(--paper); font-weight: 600; text-decoration: none; }
+  .go .main:hover { background: var(--blood); color: #fff; }
+  header strong { color: var(--ink); font-weight: 640; }
+  .session-box { margin-top: 2.2rem; }
+  .facts { padding-top: 0 !important; }
+  dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 clamp(2rem, 5vw, 5rem); margin: 0; }
+  dl div { padding-block: 1.5rem 1.8rem; border-top: 1px solid var(--edge); }
+  dt { font-size: 1.7rem; font-weight: 700; font-stretch: 76%; line-height: 1.15; }
+  dd { max-width: 32rem; margin: 0.5rem 0 0; color: var(--soft); }
+  .cols { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 2rem clamp(2rem, 5vw, 5rem); margin-top: 2.2rem; }
+  .cols > div { min-width: 0; }
+  .cell pre { line-height: 1.9; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .cols p { margin-top: 1rem; color: var(--soft); }
+  ul { margin: 0; padding: 0; list-style: none; }
+  li { padding: 0.85rem 0; border-top: 1px solid var(--edge); color: var(--soft); }
+  li strong { color: var(--ink); font-weight: 640; }
+  @media (max-width: 52rem) { .cols, dl { grid-template-columns: minmax(0, 1fr); } }
+</style>

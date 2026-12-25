@@ -75,6 +75,45 @@ The other Rust crates, on mdream's pages. 60 runs after 3 warmups, or as many as
 
 html2md had 30 seconds for each page, warmups included. On wikipedia-largest it did not finish.
 
+### Compiler flags and `target-cpu=native` fairness
+
+Neither side of the tables above is built for this machine in particular. No script here sets `BLOOD_CPU` or `RUSTFLAGS`, and on a Mac with Apple silicon both compilers then build for the oldest such chip, the M1. Without `BLOOD_CPU`, with `generic` and with `apple-m1`, Blood gives the same machine code. To see whether it matters, both were built again for this machine and measured the same way.
+
+- Apple M2 (arm64, NEON; AVX2 does not exist here), macOS 27.0.1, on mains power
+- Blood 0.0.22 (`#609f4152`), Rust 1.100.1, mdream 2.3.0 unchanged
+- Portable: `BLOOD_CPU=generic sh scripts/native.sh` against `cargo build --release`
+- Native: `BLOOD_CPU=native sh scripts/native.sh` against `RUSTFLAGS="-C target-cpu=native" cargo build --release`, each into an empty target directory, so that mdream itself is compiled again
+
+Median ms, the mean of two runs of `node bench/run.mjs pure`, in the order portable, native, native, portable. Raw results: [`bench/out/target-cpu.json`](bench/out/target-cpu.json).
+
+| Default output | bloodstream, generic | mdream, default | Ratio | bloodstream, native | mdream, native | Ratio |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| wikipedia-small | 0.099 | 0.33 | 3.32× | 0.099 | 0.33 | 3.33× |
+| github-markdown-complete | 0.099 | 0.35 | 3.51× | 0.099 | 0.35 | 3.54× |
+| wikipedia-largest | 1.63 | 5.44 | 3.34× | 1.63 | 5.45 | 3.34× |
+| mdn-array | 0.12 | 0.58 | 4.67× | 0.13 | 0.59 | 4.68× |
+| react-learn | 0.089 | 0.37 | 4.18× | 0.088 | 0.37 | 4.23× |
+| vuejs-docs | 0.049 | 0.18 | 3.73× | 0.049 | 0.18 | 3.74× |
+| nuxt-example | 0.0011 | 0.0051 | 4.56× | 0.0011 | 0.0052 | 4.63× |
+| Geometric mean | | | 3.86× | | | 3.89× |
+
+| `--minimal` | bloodstream, generic | mdream, default | Ratio | bloodstream, native | mdream, native | Ratio |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| wikipedia-small | 0.052 | 0.44 | 8.41× | 0.052 | 0.44 | 8.39× |
+| github-markdown-complete | 0.064 | 0.41 | 6.47× | 0.064 | 0.42 | 6.51× |
+| wikipedia-largest | 1.62 | 6.67 | 4.13× | 1.62 | 6.60 | 4.08× |
+| mdn-array | 0.10 | 0.58 | 5.59× | 0.10 | 0.58 | 5.60× |
+| react-learn | 0.10 | 0.58 | 5.66× | 0.10 | 0.58 | 5.70× |
+| vuejs-docs | 0.044 | 0.21 | 4.82× | 0.044 | 0.21 | 4.84× |
+| nuxt-example | 0.0012 | 0.0091 | 7.70× | 0.0012 | 0.0092 | 7.79× |
+| Geometric mean | | | 5.95× | | | 5.96× |
+
+`RUSTFLAGS="-C target-cpu=native"` did not help mdream here: it took 0.5 % longer on average, and 0.2 % longer with its minimal mode, which is within the noise, and bloodstream did not gain either. The WASM results do not depend on any of this, because both modules are portable bytecode that the same engine compiles.
+
+The stripped bloodstream program has 776,304 bytes either way. The mdream one has 699,936 bytes, and 699,968 for this machine.
+
+Two differences remain. bloodstream is built with a profile and mdream is not, as described above. And on Intel and AMD, Blood’s default already uses AVX2, where Rust’s stays with SSE2. There are no results for those chips here, and a fair comparison on them would need `-C target-cpu=x86-64-v3` for mdream.
+
 ## From Node
 
 Median ms, strings in and out. 50 runs after 20 warmups; a library that needs more than two seconds for that stops early.

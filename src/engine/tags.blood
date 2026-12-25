@@ -1,0 +1,219 @@
+namespace bloodstream.engine
+
+pub const TAG_OTHER: u8 = 0
+pub const TAG_H1: u8 = 1
+pub const TAG_P: u8 = 7
+pub const TAG_DIV: u8 = 8
+pub const TAG_BR: u8 = 9
+pub const TAG_HR: u8 = 10
+pub const TAG_STRONG: u8 = 11
+pub const TAG_EM: u8 = 12
+pub const TAG_DEL: u8 = 13
+pub const TAG_CODE: u8 = 14
+pub const TAG_PRE: u8 = 15
+pub const TAG_UL: u8 = 16
+pub const TAG_OL: u8 = 17
+pub const TAG_LI: u8 = 18
+pub const TAG_INPUT: u8 = 19
+pub const TAG_A: u8 = 20
+pub const TAG_IMG: u8 = 21
+pub const TAG_TABLE: u8 = 22
+pub const TAG_TR: u8 = 23
+pub const TAG_TH: u8 = 24
+pub const TAG_TD: u8 = 25
+pub const TAG_BLOCKQUOTE: u8 = 26
+pub const TAG_TITLE: u8 = 27
+pub const TAG_META: u8 = 28
+pub const TAG_LINK: u8 = 29
+pub const TAG_SCRIPT: u8 = 30
+pub const TAG_STYLE: u8 = 31
+pub const TAG_NOSCRIPT: u8 = 32
+pub const TAG_TEMPLATE: u8 = 33
+pub const TAG_SVG: u8 = 34
+pub const TAG_NAV: u8 = 35
+pub const TAG_FOOTER: u8 = 36
+pub const TAG_ASIDE: u8 = 37
+pub const TAG_FORM: u8 = 38
+pub const TAG_SECTION: u8 = 39
+pub const TAG_ARTICLE: u8 = 40
+pub const TAG_MAIN: u8 = 41
+pub const TAG_HEADER: u8 = 42
+pub const TAG_HTML: u8 = 43
+pub const TAG_HEAD: u8 = 44
+pub const TAG_BODY: u8 = 45
+pub const TAG_SPAN: u8 = 46
+pub const TAG_IFRAME: u8 = 47
+pub const TAG_CANVAS: u8 = 48
+pub const TAG_DIALOG: u8 = 49
+pub const TAG_THEAD: u8 = 50
+
+@inline(never)
+pub fn tag_id(buf: [u8], from: u64, to: u64) -> u8 {
+    let n = to - from
+    if n == 0 || n > 10 { return TAG_OTHER }
+    let a = std.text.ascii_lower(buf[from])
+    if n == 1 {
+        if a == 'p' { return TAG_P }
+        if a == 'b' { return TAG_STRONG }
+        if a == 'i' { return TAG_EM }
+        if a == 's' { return TAG_DEL }
+        if a == 'a' { return TAG_A }
+        return TAG_OTHER
+    }
+    if n == 2 {
+        let b = std.text.ascii_lower(buf[from + 1])
+        if a == 'h' && buf[from + 1] >= '1' && buf[from + 1] <= '6' {
+            return TAG_H1 + (buf[from + 1] - '1')
+        }
+        if a == 'b' && b == 'r' { return TAG_BR }
+        if a == 'h' && b == 'r' { return TAG_HR }
+        if a == 'e' && b == 'm' { return TAG_EM }
+        if a == 'u' && b == 'l' { return TAG_UL }
+        if a == 'o' && b == 'l' { return TAG_OL }
+        if a == 'l' && b == 'i' { return TAG_LI }
+        if a == 't' && b == 'r' { return TAG_TR }
+        if a == 't' && b == 'h' { return TAG_TH }
+        if a == 't' && b == 'd' { return TAG_TD }
+        return TAG_OTHER
+    }
+    if eq(buf, from, to, "div") { return TAG_DIV }
+    if eq(buf, from, to, "pre") { return TAG_PRE }
+    if eq(buf, from, to, "img") { return TAG_IMG }
+    if eq(buf, from, to, "nav") { return TAG_NAV }
+    if eq(buf, from, to, "svg") { return TAG_SVG }
+    if eq(buf, from, to, "del") { return TAG_DEL }
+    if eq(buf, from, to, "code") || eq(buf, from, to, "kbd") || eq(buf, from, to, "samp") { return TAG_CODE }
+    if eq(buf, from, to, "strong") { return TAG_STRONG }
+    if eq(buf, from, to, "strike") { return TAG_DEL }
+    if eq(buf, from, to, "input") { return TAG_INPUT }
+    if eq(buf, from, to, "table") { return TAG_TABLE }
+    if eq(buf, from, to, "thead") || eq(buf, from, to, "tbody") || eq(buf, from, to, "tfoot") { return TAG_THEAD }
+    if eq(buf, from, to, "title") { return TAG_TITLE }
+    if eq(buf, from, to, "meta") { return TAG_META }
+    if eq(buf, from, to, "link") { return TAG_LINK }
+    if eq(buf, from, to, "script") { return TAG_SCRIPT }
+    if eq(buf, from, to, "style") { return TAG_STYLE }
+    if eq(buf, from, to, "noscript") { return TAG_NOSCRIPT }
+    if eq(buf, from, to, "template") { return TAG_TEMPLATE }
+    if eq(buf, from, to, "footer") { return TAG_FOOTER }
+    if eq(buf, from, to, "aside") { return TAG_ASIDE }
+    if eq(buf, from, to, "form") { return TAG_FORM }
+    if eq(buf, from, to, "section") { return TAG_SECTION }
+    if eq(buf, from, to, "article") { return TAG_ARTICLE }
+    if eq(buf, from, to, "main") { return TAG_MAIN }
+    if eq(buf, from, to, "header") { return TAG_HEADER }
+    if eq(buf, from, to, "html") { return TAG_HTML }
+    if eq(buf, from, to, "head") { return TAG_HEAD }
+    if eq(buf, from, to, "body") { return TAG_BODY }
+    if eq(buf, from, to, "span") { return TAG_SPAN }
+    if eq(buf, from, to, "iframe") { return TAG_IFRAME }
+    if eq(buf, from, to, "canvas") { return TAG_CANVAS }
+    if eq(buf, from, to, "dialog") { return TAG_DIALOG }
+    if eq(buf, from, to, "blockquote") { return TAG_BLOCKQUOTE }
+    TAG_OTHER
+}
+
+@inline(always)
+priv fn eq(buf: [u8], from: u64, to: u64, lit: str) -> bool {
+    std.bytes.eq_ignore_ascii_case(buf, from, to, lit)
+}
+
+pub fn is_heading_id(id: u8) -> bool { id >= TAG_H1 && id <= TAG_H1 + 5 }
+
+pub fn heading_id_level(id: u8) -> u64 {
+    if is_heading_id(id) { (id - TAG_H1 + 1).to_u64() } else { 0 }
+}
+
+/// Void HTML elements that never have a closing tag.
+pub fn is_void_tag(buf: [u8], from: u64, to: u64) -> bool {
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "area") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "base") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "br") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "col") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "embed") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "hr") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "img") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "input") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "link") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "meta") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "param") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "source") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "track") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "wbr")
+}
+
+pub fn is_raw_text_tag(buf: [u8], from: u64, to: u64) -> bool {
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "script") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "style") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "textarea") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "title")
+}
+
+pub fn heading_level(buf: [u8], from: u64, to: u64) -> u64 {
+    if to != from + 2 { return 0 }
+    let a = std.text.ascii_lower(buf[from])
+    let b = buf[from + 1]
+    if a != 'h' { return 0 }
+    if b >= '1' && b <= '6' { return (b - '0').to_u64() }
+    0
+}
+
+pub fn is_block_tag(buf: [u8], from: u64, to: u64) -> bool {
+    heading_level(buf, from, to) > 0 ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "p") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "div") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "section") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "article") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "header") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "main") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "blockquote") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "pre") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "ul") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "ol") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "li") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "table") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "thead") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "tbody") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "tfoot") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "tr") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "figure") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "figcaption") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "dl") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "dt") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "dd") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "hr") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "address") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "hgroup")
+}
+
+/// Tags stripped by the `--minimal` LLM preset.
+pub fn is_minimal_drop_tag(buf: [u8], from: u64, to: u64) -> bool {
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "script") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "style") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "noscript") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "template") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "svg") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "nav") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "footer") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "aside") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "form") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "iframe") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "canvas") ||
+    std.bytes.eq_ignore_ascii_case(buf, from, to, "button") && false
+}
+
+pub fn drop_id(id: u8, minimal: bool) -> bool {
+    if id == TAG_SCRIPT || id == TAG_STYLE || id == TAG_NOSCRIPT || id == TAG_TEMPLATE { return true }
+    if !minimal { return false }
+    id == TAG_SVG || id == TAG_NAV || id == TAG_FOOTER || id == TAG_ASIDE || id == TAG_FORM || id == TAG_IFRAME || id == TAG_CANVAS || id == TAG_DIALOG
+}
+
+pub fn is_drop_with_content(buf: [u8], from: u64, to: u64, minimal: bool) -> bool {
+    drop_id(tag_id(buf, from, to), minimal)
+}
+
+pub fn is_keep_tag(buf: [u8], from: u64, to: u64) -> bool {
+    let id = tag_id(buf, from, to)
+    if id != TAG_OTHER { return true }
+    is_void_tag(buf, from, to)
+}

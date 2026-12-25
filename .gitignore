@@ -1,0 +1,13 @@
+.blood/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+bench/node_modules/
+bench/package-lock.json
+npm/node_modules/
+bench/out/*.log
+dist/bloodstream.raw.wasm

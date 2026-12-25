@@ -1,0 +1,3 @@
+wikipedia-medium bloodstream_rss_kb=2956 mdream_rss_kb=51744
+github-docs-large bloodstream_rss_kb=3320 mdream_rss_kb=51820
+wikipedia-xl bloodstream_rss_kb=8008 mdream_rss_kb=53540

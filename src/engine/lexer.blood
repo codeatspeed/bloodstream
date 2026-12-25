@@ -1,0 +1,306 @@
+namespace bloodstream.engine
+
+/// Result of scanning one tag starting at `<`.
+pub struct TagScan {
+    pub ok: bool
+    pub closing: bool
+    pub self_closing: bool
+    pub name_from: u64
+    pub name_to: u64
+    pub after: u64
+    pub attr_from: u64
+    pub attr_to: u64
+}
+
+pub fn is_space(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\x0c'
+}
+
+pub fn is_name_char(b: u8) -> bool {
+    (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == ':'
+}
+
+/// Find the next `<` or `&` from `from`, using 32-byte SIMD when possible.
+pub fn find_special(buf: [u8], from: u64, to: u64) -> u64 {
+    let i = from
+    while i + 32 <= to {
+        let block = std.simd.u8x32.load_slice(buf, i)
+        let lt = block == std.simd.u8x32.splat('<')
+        let amp = block == std.simd.u8x32.splat('&')
+        let mask = lt.bitmask() | amp.bitmask()
+        if mask != 0 {
+            let bit: u64 = 0
+            while bit < 32 {
+                if (mask & (1u32 << bit.to_u32())) != 0 { return i + bit }
+                bit += 1
+            }
+        }
+        i += 32
+    }
+    while i < to {
+        let b = buf[i]
+        if b == '<' || b == '&' { return i }
+        i += 1
+    }
+    to
+}
+
+/// How many trailing bytes of `buf[from..to]` must be held back because a tag or entity
+/// may continue in the next chunk. `eof` disables hold-back.
+pub fn holdback(buf: [u8], from: u64, to: u64, eof: bool) -> u64 {
+    if eof || to <= from { return 0 }
+    // Incomplete UTF-8 tail
+    let utf = utf8_holdback(buf, from, to)
+    // Incomplete entity
+    let j = to
+    while j > from && to - j < 34 {
+        j -= 1
+        if buf[j] == '&' {
+            let k = j + 1
+            let closed = false
+            while k < to {
+                if buf[k] == ';' || is_space(buf[k]) || buf[k] == '<' { closed = true; break }
+                k += 1
+            }
+            if !closed {
+                let h = to - j
+                return if h > utf { h } else { utf }
+            }
+            break
+        }
+        if buf[j] == '<' { break }
+    }
+    // Incomplete tag
+    let t = to
+    while t > from && to - t < 4096 {
+        t -= 1
+        if buf[t] == '<' {
+            let k = t + 1
+            let closed = false
+            while k < to {
+                if buf[k] == '>' { closed = true; break }
+                k += 1
+            }
+            if !closed {
+                let h = to - t
+                return if h > utf { h } else { utf }
+            }
+            break
+        }
+        if buf[t] == '>' { break }
+    }
+    utf
+}
+
+priv fn utf8_holdback(buf: [u8], from: u64, to: u64) -> u64 {
+    if to <= from { return 0 }
+    let n: u64 = 0
+    let i = to
+    while i > from && n < 3 {
+        i -= 1
+        n += 1
+        let b = buf[i]
+        if b < 0x80 { return 0 }
+        if b >= 0xC0 {
+            let need: u64 = 1
+            if b >= 0xF0 { need = 4 }
+            else if b >= 0xE0 { need = 3 }
+            else { need = 2 }
+            if n < need { return n }
+            return 0
+        }
+    }
+    0
+}
+
+/// Scan a tag at `lt` pointing at `<`. If the tag is incomplete and `eof` is false, `ok` is false
+/// and `after` stays at `lt`.
+pub fn scan_tag(buf: [u8], lt: u64, limit: u64, eof: bool) -> TagScan {
+    let fail = TagScan {
+        ok: false
+        closing: false
+        self_closing: false
+        name_from: 0
+        name_to: 0
+        after: lt
+        attr_from: 0
+        attr_to: 0
+    }
+    if lt >= limit || buf[lt] != '<' { return fail }
+    let i = lt + 1
+    if i >= limit {
+        if eof { return TagScan { ok: true, closing: false, self_closing: false, name_from: lt, name_to: lt, after: limit, attr_from: 0, attr_to: 0 } }
+        return fail
+    }
+
+    // Comment
+    if i + 2 < limit && buf[i] == '!' && buf[i + 1] == '-' && buf[i + 2] == '-' {
+        let k = i + 3
+        while k + 2 < limit {
+            if buf[k] == '-' && buf[k + 1] == '-' && buf[k + 2] == '>' {
+                return TagScan { ok: true, closing: false, self_closing: true, name_from: lt, name_to: lt, after: k + 3, attr_from: 0, attr_to: 0 }
+            }
+            k += 1
+        }
+        if eof {
+            return TagScan { ok: true, closing: false, self_closing: true, name_from: lt, name_to: lt, after: limit, attr_from: 0, attr_to: 0 }
+        }
+        return fail
+    }
+
+    // CDATA or doctype / declaration
+    if buf[i] == '!' {
+        if i + 7 < limit && buf[i + 1] == '[' {
+            // <![CDATA[ ... ]]>
+            let payload = i
+            while payload < limit && buf[payload] != '[' { payload += 1 }
+            if payload < limit { payload += 1 }
+            let k = payload
+            while k + 2 < limit {
+                if buf[k] == ']' && buf[k + 1] == ']' && buf[k + 2] == '>' {
+                    return TagScan { ok: true, closing: false, self_closing: true, name_from: lt, name_to: lt, after: k + 3, attr_from: payload, attr_to: k }
+                }
+                k += 1
+            }
+            if eof {
+                return TagScan { ok: true, closing: false, self_closing: true, name_from: lt, name_to: lt, after: limit, attr_from: payload, attr_to: limit }
+            }
+            return fail
+        }
+        let k = i + 1
+        while k < limit && buf[k] != '>' { k += 1 }
+        if k >= limit && !eof { return fail }
+        let after = if k < limit { k + 1 } else { limit }
+        return TagScan { ok: true, closing: false, self_closing: true, name_from: lt, name_to: lt, after, attr_from: 0, attr_to: 0 }
+    }
+
+    // Processing instruction
+    if buf[i] == '?' {
+        let k = i + 1
+        while k + 1 < limit {
+            if buf[k] == '?' && buf[k + 1] == '>' {
+                return TagScan { ok: true, closing: false, self_closing: true, name_from: lt, name_to: lt, after: k + 2, attr_from: 0, attr_to: 0 }
+            }
+            k += 1
+        }
+        if eof {
+            return TagScan { ok: true, closing: false, self_closing: true, name_from: lt, name_to: lt, after: limit, attr_from: 0, attr_to: 0 }
+        }
+        return fail
+    }
+
+    let closing = buf[i] == '/'
+    if closing { i += 1 }
+    if i >= limit {
+        if eof { return TagScan { ok: true, closing, self_closing: false, name_from: lt, name_to: lt, after: limit, attr_from: 0, attr_to: 0 } }
+        return fail
+    }
+    if !is_name_char(buf[i]) {
+        // Treat as text '<'
+        return TagScan { ok: true, closing: false, self_closing: false, name_from: lt, name_to: lt, after: lt, attr_from: 0, attr_to: 0 }
+    }
+    let name_from = i
+    while i < limit && is_name_char(buf[i]) { i += 1 }
+    let name_to = i
+    let attr_from = i
+    // Scan until '>' respecting quotes
+    let quote: u8 = 0
+    while i < limit {
+        let b = buf[i]
+        if quote != 0 {
+            if b == quote { quote = 0 }
+        } else if b == '"' || b == '\'' {
+            quote = b
+        } else if b == '>' {
+            break
+        }
+        i += 1
+    }
+    if i >= limit && !eof { return fail }
+    let attr_to = i
+    let after = if i < limit { i + 1 } else { limit }
+    let self_closing = attr_to > attr_from && buf[attr_to - 1] == '/'
+    TagScan { ok: true, closing, self_closing, name_from, name_to, after, attr_from, attr_to }
+}
+
+/// Read attribute `want` from the attribute slice. Writes the raw value into `out`.
+pub fn attr_value(buf: [u8], from: u64, to: u64, want: str, mut out: std.bytes.Bytes) -> bool {
+    out.clear()
+    let i = from
+    while i < to {
+        while i < to && (is_space(buf[i]) || buf[i] == '/') { i += 1 }
+        if i >= to { break }
+        let name_from = i
+        while i < to && !is_space(buf[i]) && buf[i] != '=' && buf[i] != '/' && buf[i] != '>' { i += 1 }
+        let name_to = i
+        while i < to && is_space(buf[i]) { i += 1 }
+        let has_eq = i < to && buf[i] == '='
+        if has_eq {
+            i += 1
+            while i < to && is_space(buf[i]) { i += 1 }
+        }
+        let val_from = i
+        let val_to = i
+        if has_eq && i < to && (buf[i] == '"' || buf[i] == '\'') {
+            let q = buf[i]
+            i += 1
+            val_from = i
+            while i < to && buf[i] != q { i += 1 }
+            val_to = i
+            if i < to { i += 1 }
+        } else if has_eq {
+            val_from = i
+            while i < to && !is_space(buf[i]) && buf[i] != '>' { i += 1 }
+            val_to = i
+        }
+        if std.bytes.eq_ignore_ascii_case(buf, name_from, name_to, want) {
+            if has_eq { out.push_bytes(buf[val_from..val_to]) }
+            return true
+        }
+    }
+    false
+}
+
+pub fn attr_flag(buf: [u8], from: u64, to: u64, want: str) -> bool {
+    let tmp = std.bytes.Bytes.new()
+    attr_value(buf, from, to, want, mut tmp)
+}
+
+/// Find a raw-text closer `</name` from `from`. Returns index of `<` or `limit`.
+pub fn find_raw_close(buf: [u8], from: u64, limit: u64, name_buf: [u8], name_from: u64, name_to: u64) -> u64 {
+    let i = from
+    while i < limit {
+        let at = std.bytes.find_byte(buf, i, limit, '<')
+        if at >= limit { return limit }
+        if at + 2 < limit && buf[at + 1] == '/' {
+            let n0 = at + 2
+            let n1 = n0
+            while n1 < limit && is_name_char(buf[n1]) { n1 += 1 }
+            if n1 - n0 == name_to - name_from {
+                let match_ok = true
+                let k: u64 = 0
+                while k < name_to - name_from {
+                    if std.text.ascii_lower(buf[n0 + k]) != std.text.ascii_lower(name_buf[name_from + k]) {
+                        match_ok = false
+                        break
+                    }
+                    k += 1
+                }
+                if match_ok { return at }
+            }
+        }
+        i = at + 1
+    }
+    limit
+}
+
+/// Extract CDATA payload bounds from a scanned `<![CDATA[...]]>` tag.
+pub fn cdata_payload(buf: [u8], scan: TagScan) -> (u64, u64) {
+    // attr_from points at '!' of <![CDATA[
+    let start = scan.attr_from
+    // find '[' after CDATA
+    let i = start
+    while i < scan.attr_to && buf[i] != '[' { i += 1 }
+    if i < scan.attr_to { i += 1 }
+    (i, scan.attr_to)
+}

@@ -1,0 +1,13 @@
+{
+  "name": "bloodstream-bench",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@mdream/rust-linux-x64-gnu": "^2.3.0",
+    "gpt-tokenizer": "2.9.0",
+    "mdream": "latest",
+    "node-html-markdown": "2.0.0",
+    "turndown": "7.2.2",
+    "turndown-plugin-gfm": "1.0.2"
+  }
+}

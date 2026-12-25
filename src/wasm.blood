@@ -1,0 +1,27 @@
+namespace bloodstream.wasm
+
+/// Convert HTML bytes with a flags bitset:
+/// 1 = minimal, 2 = frontmatter, 4 = interact.
+/// Writes Markdown into `out` and returns the byte length. If `out` is too small,
+/// returns the needed length without writing.
+@export("bloodstream_convert")
+pub fn bloodstream_convert(html: [u8], flags: u32, mut out: [u8]) -> u32 {
+    let opts = bloodstream.Options {
+        minimal: (flags & 1) != 0
+        frontmatter: (flags & 2) != 0
+        interact: (flags & 4) != 0
+    }
+    let md = bloodstream.engine.html_to_markdown(html, opts)
+    let bytes: [u8] = md
+    let n = bytes.len()
+    if out.len() < n { return n.to_u32() }
+    let i: u64 = 0
+    while i < n {
+        out[i] = bytes[i]
+        i += 1
+    }
+    n.to_u32()
+}
+
+@export("bloodstream_version")
+pub fn bloodstream_version() -> u32 { 1 }

@@ -1,0 +1,125 @@
+namespace bloodstream.engine
+
+/// Decode an HTML entity starting at `amp` (the `&`). Returns the new index after the entity.
+/// Writes decoded UTF-8 into `out`. Unknown or incomplete entities are emitted literally.
+pub fn decode_entity(buf: [u8], amp: u64, limit: u64, mut out: std.bytes.Bytes) -> u64 {
+    if amp >= limit || buf[amp] != '&' {
+        if amp < limit { out.push_byte(buf[amp]) }
+        return amp + 1
+    }
+    let i = amp + 1
+    if i >= limit {
+        out.push_byte('&')
+        return limit
+    }
+    if buf[i] == '#' {
+        return decode_numeric(buf, amp, limit, mut out)
+    }
+    // Named entity: scan [A-Za-z0-9]+ optional ';'
+    let start = i
+    while i < limit {
+        let b = buf[i]
+        let alnum = (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9')
+        if !alnum { break }
+        i += 1
+        if i - start > 32 { break }
+    }
+    if i == start {
+        out.push_byte('&')
+        return amp + 1
+    }
+    let has_semi = i < limit && buf[i] == ';'
+    let name_end = i
+    let after = if has_semi { i + 1 } else { i }
+    if push_named(buf, start, name_end, mut out) {
+        return after
+    }
+    // Unknown: emit original
+    out.push_byte('&')
+    out.push_bytes(buf[start..name_end])
+    if has_semi { out.push_byte(';') }
+    after
+}
+
+priv fn decode_numeric(buf: [u8], amp: u64, limit: u64, mut out: std.bytes.Bytes) -> u64 {
+    let i = amp + 2
+    if i >= limit {
+        out.push_str("&#")
+        return limit
+    }
+    let hex = buf[i] == 'x' || buf[i] == 'X'
+    let digits_at = if hex { i + 1 } else { i }
+    let j = digits_at
+    let value: u64 = 0
+    let any = false
+    while j < limit {
+        let b = buf[j]
+        let d: u64 = 99
+        if b >= '0' && b <= '9' { d = (b - '0').to_u64() }
+        else if hex && b >= 'a' && b <= 'f' { d = (b - 'a').to_u64() + 10 }
+        else if hex && b >= 'A' && b <= 'F' { d = (b - 'A').to_u64() + 10 }
+        else { break }
+        any = true
+        if hex { value = value * 16 + d } else { value = value * 10 + d }
+        if value > 0x10FFFF { value = 0xFFFD }
+        j += 1
+        if j - digits_at > 8 { break }
+    }
+    if !any {
+        out.push_byte('&')
+        return amp + 1
+    }
+    let after = if j < limit && buf[j] == ';' { j + 1 } else { j }
+    push_scalar(mut out, sanitize_scalar(value))
+    after
+}
+
+priv fn sanitize_scalar(v: u64) -> u32 {
+    if v == 0 || v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF) { return 0xFFFD }
+    v.to_u32()
+}
+
+priv fn push_scalar(mut out: std.bytes.Bytes, cp: u32) {
+    let _ = out.push_scalar(cp)
+}
+
+priv fn named_eq(buf: [u8], from: u64, to: u64, lit: str) -> bool {
+    std.bytes.eq_ignore_ascii_case(buf, from, to, lit)
+}
+
+const ENT_NAMES: [str; 72] = [
+    "amp", "lt", "gt", "quot", "apos", "nbsp", "ensp", "emsp",
+    "thinsp", "ndash", "mdash", "lsquo", "rsquo", "ldquo", "rdquo", "hellip",
+    "copy", "reg", "trade", "times", "divide", "middot", "bull", "deg",
+    "plusmn", "laquo", "raquo", "euro", "pound", "yen", "cent", "sect",
+    "para", "dagger", "larr", "rarr", "le", "ge", "ne", "infin",
+    "szlig", "agrave", "aacute", "auml", "ccedil", "egrave", "eacute", "euml",
+    "iacute", "ntilde", "oacute", "ouml", "uacute", "uuml", "aelig", "oslash",
+    "oelig", "scaron", "alpha", "beta", "gamma", "delta", "pi", "sigma",
+    "omega", "mu", "lambda", "theta", "phi", "zwj", "zwnj", "shy"
+]
+
+const ENT_VALS: [str; 72] = [
+    "&", "<", ">", "\"", "'", " ", " ", " ",
+    " ", "–", "—", "‘", "’", "“", "”", "…",
+    "©", "®", "™", "×", "÷", "·", "•", "°",
+    "±", "«", "»", "€", "£", "¥", "¢", "§",
+    "¶", "†", "←", "→", "≤", "≥", "≠", "∞",
+    "ß", "à", "á", "ä", "ç", "è", "é", "ë",
+    "í", "ñ", "ó", "ö", "ú", "ü", "æ", "ø",
+    "œ", "š", "α", "β", "γ", "δ", "π", "σ",
+    "ω", "μ", "λ", "θ", "φ", "", "", ""
+]
+
+@inline(never)
+priv fn push_named(buf: [u8], from: u64, to: u64, mut out: std.bytes.Bytes) -> bool {
+    let i: u64 = 0
+    while i < 72 {
+        if named_eq(buf, from, to, ENT_NAMES[i]) {
+            out.push_str(ENT_VALS[i])
+            return true
+        }
+        i += 1
+    }
+    false
+}

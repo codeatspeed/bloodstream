@@ -1,0 +1,116 @@
+namespace bloodstream
+
+/// `--mode interact`: emit a compact map of interactive elements.
+pub fn interact_map(html: [u8], opts: Options) -> str {
+    let o = Options { interact: true, origin: opts.origin.clone(), minimal: opts.minimal, exclude: opts.exclude.clone(), include: opts.include.clone(), frontmatter: false }
+    let c = bloodstream.engine.StreamConverter.new(move o)
+    c.push(html)
+    c.finish()
+}
+
+pub fn interact_on_tag(mut c: bloodstream.engine.StreamConverter, data: [u8], scan: bloodstream.engine.TagScan) {
+    if scan.name_to == scan.name_from { return }
+    if scan.closing {
+        if c.interact_is_open() {
+            interact_flush(mut c)
+        }
+        return
+    }
+    let f = scan.name_from
+    let t = scan.name_to
+    let kind = interact_kind(data, f, t, scan)
+    if kind.is_empty() { return }
+    let sel = stable_selector(data, scan)
+    c.set_interact_open(kind, sel)
+    // void controls flush immediately
+    if bloodstream.engine.is_void_tag(data, f, t) || scan.self_closing {
+        // try value/placeholder/aria-label
+        let label = std.bytes.Bytes.new()
+        if bloodstream.engine.attr_value(data, scan.attr_from, scan.attr_to, "aria-label", mut label) ||
+           bloodstream.engine.attr_value(data, scan.attr_from, scan.attr_to, "placeholder", mut label) ||
+           bloodstream.engine.attr_value(data, scan.attr_from, scan.attr_to, "value", mut label) ||
+           bloodstream.engine.attr_value(data, scan.attr_from, scan.attr_to, "alt", mut label) ||
+           bloodstream.engine.attr_value(data, scan.attr_from, scan.attr_to, "name", mut label) {
+            // label bytes already raw; push via a fake text path is hard, so write now
+            let (k, s, _) = c.take_interact()
+            c.out_push(k)
+            c.out_push(" ")
+            c.out_push(s)
+            c.out_push(" \"")
+            c.out_push(label.into_str_lossy())
+            c.out_push("\"\n")
+            return
+        }
+        interact_flush(mut c)
+    }
+}
+
+pub fn interact_flush(mut c: bloodstream.engine.StreamConverter) {
+    if !c.interact_is_open() { return }
+    let (k, s, label) = c.take_interact()
+    let trimmed = collapse_label(label)
+    c.out_push(k)
+    c.out_push(" ")
+    c.out_push(s)
+    if !trimmed.is_empty() {
+        c.out_push(" \"")
+        c.out_push(trimmed)
+        c.out_push("\"")
+    }
+    c.out_push("\n")
+}
+
+priv fn interact_kind(data: [u8], from: u64, to: u64, scan: bloodstream.engine.TagScan) -> str {
+    if std.bytes.eq_ignore_ascii_case(data, from, to, "button") { return "button" }
+    if std.bytes.eq_ignore_ascii_case(data, from, to, "a") { return "a" }
+    if std.bytes.eq_ignore_ascii_case(data, from, to, "input") { return "input" }
+    if std.bytes.eq_ignore_ascii_case(data, from, to, "select") { return "select" }
+    if std.bytes.eq_ignore_ascii_case(data, from, to, "textarea") { return "textarea" }
+    let role = std.bytes.Bytes.new()
+    if bloodstream.engine.attr_value(data, scan.attr_from, scan.attr_to, "role", mut role) {
+        if std.bytes.eq_ignore_ascii_case(role.view_of(), 0, role.len(), "button") { return "button" }
+        if std.bytes.eq_ignore_ascii_case(role.view_of(), 0, role.len(), "link") { return "a" }
+    }
+    ""
+}
+
+priv fn stable_selector(data: [u8], scan: bloodstream.engine.TagScan) -> str {
+    let id = std.bytes.Bytes.new()
+    if bloodstream.engine.attr_value(data, scan.attr_from, scan.attr_to, "id", mut id) && id.len() > 0 {
+        let out = "#"
+        out.push(id.into_str_lossy())
+        return out
+    }
+    let tid = std.bytes.Bytes.new()
+    if bloodstream.engine.attr_value(data, scan.attr_from, scan.attr_to, "data-testid", mut tid) && tid.len() > 0 {
+        let out = "[data-testid=\""
+        out.push(tid.into_str_lossy())
+        out.push("\"]")
+        return out
+    }
+    let b = std.bytes.Bytes.new()
+    let i = scan.name_from
+    while i < scan.name_to {
+        b.push_byte(std.text.ascii_lower(data[i]))
+        i += 1
+    }
+    b.into_str_lossy()
+}
+
+priv fn collapse_label(label: str) -> str {
+    let b: [u8] = label
+    let out = std.bytes.Bytes.new()
+    let sp = false
+    let i: u64 = 0
+    while i < b.len() {
+        let ch = b[i]
+        if bloodstream.engine.is_space(ch) { sp = true }
+        else {
+            if sp && out.len() > 0 { out.push_byte(' ') }
+            sp = false
+            out.push_byte(ch)
+        }
+        i += 1
+    }
+    out.into_str_lossy()
+}

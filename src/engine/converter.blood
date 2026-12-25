@@ -1,0 +1,1062 @@
+namespace bloodstream.engine
+
+pub struct Frame {
+    pub name: str
+    pub kind: u8
+}
+
+// kind: 0 other, 1 ul, 2 ol, 3 li, 4 pre, 5 table, 6 a, 7 skip, 8 heading, 9 blockquote, 10 code
+
+pub struct StreamConverter {
+    pub opts: bloodstream.Options
+    pending: std.bytes.Bytes
+    out: std.bytes.Bytes
+    stack: Vec<Frame>
+    skip_depth: u64
+    skip_name: str
+    in_pre: u64
+    in_code: u64
+    quote: u64
+    lists: Vec<ListState>
+    pending_space: bool
+    at_line_start: bool
+    wrote_any: bool
+    // table
+    in_table: bool
+    in_cell: bool
+    cell: std.bytes.Bytes
+    row: Vec<str>
+    rows: Vec<Vec<str>>
+    aligns: Vec<u8>
+    header_row: bool
+    saw_header: bool
+    // links
+    href: str
+    link_text_at: u64
+    in_link: bool
+    last_href: str
+    // frontmatter
+    title: str
+    description: str
+    canonical: str
+    og_title: str
+    og_description: str
+    og_image: str
+    in_title: bool
+    title_buf: std.bytes.Bytes
+    // interact
+    interact_label: std.bytes.Bytes
+    interact_open: bool
+    interact_kind: str
+    interact_sel: str
+}
+
+struct ListState {
+    ordered: bool
+    index: u64
+}
+
+pub fn StreamConverter.new(move opts: bloodstream.Options) -> StreamConverter {
+    StreamConverter {
+        opts
+        pending: std.bytes.Bytes.new()
+        out: std.bytes.Bytes.with_capacity(4096)
+        stack: []
+        skip_depth: 0
+        skip_name: ""
+        in_pre: 0
+        in_code: 0
+        quote: 0
+        lists: []
+        pending_space: false
+        at_line_start: true
+        wrote_any: false
+        in_table: false
+        in_cell: false
+        cell: std.bytes.Bytes.new()
+        row: []
+        rows: []
+        aligns: []
+        header_row: false
+        saw_header: false
+        href: ""
+        link_text_at: 0
+        in_link: false
+        last_href: ""
+        title: ""
+        description: ""
+        canonical: ""
+        og_title: ""
+        og_description: ""
+        og_image: ""
+        in_title: false
+        title_buf: std.bytes.Bytes.new()
+        interact_label: std.bytes.Bytes.new()
+        interact_open: false
+        interact_kind: ""
+        interact_sel: ""
+    }
+}
+
+pub fn StreamConverter.push(mut c: StreamConverter, chunk: [u8]) {
+    c.pending.push_bytes(chunk)
+    drain(mut c, false)
+}
+
+pub fn StreamConverter.finish(mut c: StreamConverter) -> str {
+    drain(mut c, true)
+    close_open(mut c)
+    if c.opts.frontmatter && !c.opts.interact {
+        let body = bytes_lossy(c.out.view_of())
+        return emit_frontmatter(c, body)
+    }
+    let text = bytes_lossy(c.out.view_of())
+    trim_output(text)
+}
+
+pub fn html_to_markdown(html: [u8], opts: bloodstream.Options) -> str {
+    if opts.interact {
+        return bloodstream.interact_map(html, opts)
+    }
+    let c = StreamConverter.new(opts.clone())
+    c.push(html)
+    c.finish()
+}
+
+priv fn html_to_markdown_str(html: str, opts: bloodstream.Options) -> str {
+    html_to_markdown(html, opts)
+}
+
+
+priv fn bytes_lossy(raw: [u8]) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(raw)
+    b.into_str_lossy()
+}
+
+priv fn drain(mut c: StreamConverter, eof: bool) {
+    let buf = std.mem.take(mut c.pending)
+    let data = buf.view_of()
+    let hold = holdback(data, 0, data.len(), eof)
+    let limit = data.len() - hold
+    let i: u64 = 0
+    while i < limit {
+        if c.skip_depth > 0 {
+            i = skip_raw(mut c, data, i, limit, eof)
+            continue
+        }
+        if c.in_pre > 0 {
+            i = consume_pre(mut c, data, i, limit, eof)
+            continue
+        }
+        let b = data[i]
+        if b == '<' {
+            let scan = scan_tag(data, i, limit, eof)
+            if !scan.ok { break }
+            if scan.name_to == scan.name_from && scan.after == i {
+                // literal '<'
+                emit_text_byte(mut c, '<')
+                i += 1
+                continue
+            }
+            if scan.name_to == scan.name_from {
+                // comment / doctype / cdata / pi
+                if scan.attr_to > scan.attr_from {
+                    emit_text_run(mut c, data, scan.attr_from, scan.attr_to, true)
+                }
+                i = scan.after
+                continue
+            }
+            handle_tag(mut c, data, scan)
+            i = scan.after
+            continue
+        }
+        if b == '&' {
+            let tmp = std.bytes.Bytes.new()
+            let next = decode_entity(data, i, limit, mut tmp)
+            emit_decoded(mut c, tmp.view_of())
+            i = next
+            continue
+        }
+        // text run until special
+        let end = find_special(data, i, limit)
+        emit_text_run(mut c, data, i, end, false)
+        i = end
+    }
+    if hold > 0 && limit < data.len() {
+        c.pending.push_bytes(data[limit..])
+    } else if !eof && i < data.len() {
+        c.pending.push_bytes(data[i..])
+    } else if eof && i < data.len() {
+        // leftover incomplete markup: emit as text
+        emit_text_run(mut c, data, i, data.len(), false)
+    }
+}
+
+priv fn skip_raw(mut c: StreamConverter, data: [u8], i: u64, limit: u64, eof: bool) -> u64 {
+    let name: [u8] = c.skip_name
+    let at = find_raw_close(data, i, limit, name, 0, name.len())
+    if at >= limit {
+        if eof {
+            c.skip_depth = 0
+            c.skip_name = ""
+            return limit
+        }
+        // keep from last '<' if any near end
+        return limit
+    }
+    // consume the closing tag
+    let scan = scan_tag(data, at, limit, eof)
+    if !scan.ok { return at }
+    c.skip_depth = 0
+    c.skip_name = ""
+    scan.after
+}
+
+priv fn consume_pre(mut c: StreamConverter, data: [u8], i: u64, limit: u64, eof: bool) -> u64 {
+    let b = data[i]
+    if b == '<' {
+        let scan = scan_tag(data, i, limit, eof)
+        if !scan.ok { return limit }
+        if scan.name_to == scan.name_from {
+            return scan.after
+        }
+        let id = tag_id(data, scan.name_from, scan.name_to)
+        if scan.closing && id == TAG_PRE {
+            c.in_pre = 0
+            ensure_nl(mut c)
+            c.out.push_str("```")
+            ensure_nl(mut c)
+            pop_kind(mut c, 4)
+            return scan.after
+        }
+        if !scan.closing && id == TAG_CODE {
+            inject_lang(mut c, data, scan)
+            return scan.after
+        }
+        if scan.closing && id == TAG_CODE {
+            return scan.after
+        }
+        if id == TAG_BR {
+            c.out.push_byte('\n')
+            return scan.after
+        }
+        return scan.after
+    }
+    if b == '&' {
+        let tmp = std.bytes.Bytes.new()
+        let next = decode_entity(data, i, limit, mut tmp)
+        c.out.push_bytes(tmp.view_of())
+        return next
+    }
+    c.out.push_byte(b)
+    i + 1
+}
+
+priv fn inject_lang(mut c: StreamConverter, data: [u8], scan: TagScan) {
+    let cls = std.bytes.Bytes.new()
+    if !attr_value(data, scan.attr_from, scan.attr_to, "class", mut cls) { return }
+    let lang = language_from_class(cls.into_str_lossy())
+    if lang.is_empty() { return }
+    let v = c.out.view_of()
+    if v.len() >= 4 && v[v.len() - 4] == '`' && v[v.len() - 3] == '`' && v[v.len() - 2] == '`' && v[v.len() - 1] == '\n' {
+        c.out.truncate(v.len() - 1)
+        c.out.push_str(lang)
+        c.out.push_byte('\n')
+    }
+}
+
+priv fn language_from_class(class: str) -> str {
+    let b: [u8] = class
+    let i: u64 = 0
+    while i < b.len() {
+        while i < b.len() && (b[i] == ' ' || b[i] == '\t') { i += 1 }
+        let start = i
+        while i < b.len() && b[i] != ' ' && b[i] != '\t' { i += 1 }
+        if i > start {
+            let part = class[start..i]
+            if part.starts_with("language-") { return part[9..].clone() }
+            if part.starts_with("lang-") { return part[5..].clone() }
+        }
+    }
+    ""
+}
+
+priv fn handle_tag(mut c: StreamConverter, data: [u8], scan: TagScan) {
+    let name_from = scan.name_from
+    let name_to = scan.name_to
+    if c.opts.interact {
+        handle_interact_tag(mut c, data, scan)
+        return
+    }
+
+    // include/exclude
+    if !scan.closing {
+        if c.opts.exclude.len() > 0 && bloodstream.tag_listed(c.opts.exclude, data, name_from, name_to) {
+            begin_skip(mut c, data, name_from, name_to)
+            return
+        }
+        if c.opts.include.len() > 0 && !is_keep_tag(data, name_from, name_to) && !bloodstream.tag_listed(c.opts.include, data, name_from, name_to) {
+            if !is_void_tag(data, name_from, name_to) && !scan.self_closing {
+                begin_skip(mut c, data, name_from, name_to)
+            }
+            return
+        }
+        if drop_id(tag_id(data, name_from, name_to), c.opts.minimal) {
+            begin_skip(mut c, data, name_from, name_to)
+            return
+        }
+    }
+
+    if scan.closing {
+        close_tag(mut c, data, scan)
+        return
+    }
+    open_tag(mut c, data, scan)
+}
+
+priv fn begin_skip(mut c: StreamConverter, data: [u8], from: u64, to: u64) {
+    c.skip_depth = 1
+    c.skip_name = slice_lower(data, from, to)
+}
+
+priv fn slice_lower(data: [u8], from: u64, to: u64) -> str {
+    let b = std.bytes.Bytes.new()
+    let i = from
+    while i < to {
+        b.push_byte(std.text.ascii_lower(data[i]))
+        i += 1
+    }
+    b.into_str_lossy()
+}
+
+priv fn open_tag(mut c: StreamConverter, data: [u8], scan: TagScan) {
+    let f = scan.name_from
+    let t = scan.name_to
+    let id = tag_id(data, f, t)
+
+    if id == TAG_TITLE {
+        c.in_title = true
+        c.title_buf.clear()
+        return
+    }
+    if id == TAG_META {
+        capture_meta(mut c, data, scan)
+        return
+    }
+    if id == TAG_LINK {
+        capture_link_rel(mut c, data, scan)
+        return
+    }
+
+    let h = heading_id_level(id)
+    if h > 0 {
+        end_block(mut c)
+        push_frame(mut c, slice_lower(data, f, t), 8)
+        write_heading_prefix(mut c, h)
+        return
+    }
+
+    if id == TAG_BR {
+        c.out.push_byte('\n')
+        prefix_quote(mut c)
+        c.at_line_start = true
+        c.pending_space = false
+        return
+    }
+    if id == TAG_HR {
+        end_block(mut c)
+        c.out.push_str("---")
+        end_block(mut c)
+        return
+    }
+    if id == TAG_P || id == TAG_DIV || id == TAG_SECTION || id == TAG_ARTICLE || id == TAG_MAIN || id == TAG_HEADER || (id == TAG_OTHER && is_block_tag(data, f, t)) {
+        end_block(mut c)
+        push_frame(mut c, slice_lower(data, f, t), 0)
+        return
+    }
+    if id == TAG_BLOCKQUOTE {
+        end_block(mut c)
+        c.quote += 1
+        prefix_quote(mut c)
+        push_frame(mut c, "blockquote", 9)
+        return
+    }
+    if id == TAG_PRE {
+        end_block(mut c)
+        c.in_pre = 1
+        let lang = pre_language(data, scan)
+        c.out.push_str("```")
+        if !lang.is_empty() { c.out.push_str(lang) }
+        c.out.push_byte('\n')
+        c.at_line_start = true
+        push_frame(mut c, "pre", 4)
+        return
+    }
+    if id == TAG_CODE {
+        if c.in_pre == 0 {
+            flush_space(mut c)
+            c.out.push_byte('`')
+            c.in_code += 1
+            push_frame(mut c, "code", 10)
+        }
+        return
+    }
+    if id == TAG_STRONG {
+        flush_space(mut c)
+        c.out.push_str("**")
+        return
+    }
+    if id == TAG_EM {
+        flush_space(mut c)
+        c.out.push_byte('*')
+        return
+    }
+    if id == TAG_DEL {
+        flush_space(mut c)
+        c.out.push_str("~~")
+        return
+    }
+    if id == TAG_UL {
+        end_block(mut c)
+        c.lists.push(ListState { ordered: false, index: 1 })
+        push_frame(mut c, "ul", 1)
+        return
+    }
+    if id == TAG_OL {
+        end_block(mut c)
+        let start = attr_u64(data, scan, "start", 1)
+        c.lists.push(ListState { ordered: true, index: start })
+        push_frame(mut c, "ol", 2)
+        return
+    }
+    if id == TAG_LI {
+        ensure_nl(mut c)
+        write_list_marker(mut c)
+        push_frame(mut c, "li", 3)
+        return
+    }
+    if id == TAG_INPUT {
+        maybe_task(mut c, data, scan)
+        return
+    }
+    if id == TAG_A {
+        open_link(mut c, data, scan)
+        return
+    }
+    if id == TAG_IMG {
+        emit_img(mut c, data, scan)
+        return
+    }
+    if id == TAG_TABLE {
+        end_block(mut c)
+        c.in_table = true
+        c.rows = []
+        c.aligns = []
+        c.saw_header = false
+        push_frame(mut c, "table", 5)
+        return
+    }
+    if c.in_table {
+        open_table_tag(mut c, data, scan)
+        return
+    }
+    if is_void_tag(data, f, t) { return }
+    if !scan.self_closing {
+        push_frame(mut c, slice_lower(data, f, t), 0)
+    }
+}
+
+priv fn close_tag(mut c: StreamConverter, data: [u8], scan: TagScan) {
+    let f = scan.name_from
+    let t = scan.name_to
+    let id = tag_id(data, f, t)
+    if id == TAG_TITLE {
+        c.in_title = false
+        c.title = bytes_lossy(c.title_buf.view_of())
+        return
+    }
+    let h = heading_id_level(id)
+    if h > 0 {
+        pop_kind(mut c, 8)
+        end_block(mut c)
+        return
+    }
+    if id == TAG_P || id == TAG_DIV || id == TAG_SECTION || id == TAG_ARTICLE || id == TAG_MAIN || id == TAG_HEADER || (id == TAG_OTHER && is_block_tag(data, f, t)) {
+        pop_name(mut c, slice_lower(data, f, t))
+        end_block(mut c)
+        return
+    }
+    if id == TAG_BLOCKQUOTE {
+        if c.quote > 0 { c.quote -= 1 }
+        pop_kind(mut c, 9)
+        end_block(mut c)
+        return
+    }
+    if id == TAG_PRE {
+        if c.in_pre > 0 {
+            c.in_pre = 0
+            ensure_nl(mut c)
+            c.out.push_str("```")
+            end_block(mut c)
+        }
+        pop_kind(mut c, 4)
+        return
+    }
+    if id == TAG_CODE {
+        if c.in_pre == 0 && c.in_code > 0 {
+            c.out.push_byte('`')
+            c.in_code -= 1
+            pop_kind(mut c, 10)
+        }
+        return
+    }
+    if id == TAG_STRONG {
+        c.out.push_str("**")
+        c.pending_space = false
+        return
+    }
+    if id == TAG_EM {
+        c.out.push_byte('*')
+        c.pending_space = false
+        return
+    }
+    if id == TAG_DEL {
+        c.out.push_str("~~")
+        c.pending_space = false
+        return
+    }
+    if id == TAG_UL || id == TAG_OL {
+        if c.lists.len() > 0 { let _ = c.lists.pop() ?? ListState { ordered: false, index: 1 } }
+        pop_name(mut c, slice_lower(data, f, t))
+        end_block(mut c)
+        return
+    }
+    if id == TAG_LI {
+        pop_kind(mut c, 3)
+        ensure_nl(mut c)
+        return
+    }
+    if id == TAG_A {
+        close_link(mut c)
+        return
+    }
+    if id == TAG_TABLE {
+        flush_table(mut c)
+        pop_kind(mut c, 5)
+        c.in_table = false
+        end_block(mut c)
+        return
+    }
+    if c.in_table {
+        close_table_tag(mut c, data, scan)
+        return
+    }
+    pop_name(mut c, slice_lower(data, f, t))
+}
+
+priv fn open_table_tag(mut c: StreamConverter, data: [u8], scan: TagScan) {
+    let f = scan.name_from
+    let t = scan.name_to
+    let id = tag_id(data, f, t)
+    if id == TAG_TR {
+        c.row = []
+        c.header_row = false
+        return
+    }
+    if id == TAG_TH || id == TAG_TD {
+        c.in_cell = true
+        c.cell.clear()
+        if id == TAG_TH { c.header_row = true }
+        let al = cell_align(data, scan)
+        if c.aligns.len() < c.row.len() + 1 {
+            c.aligns.push(al)
+        } else if al != 0 {
+            // keep first non-zero
+            let idx = c.row.len()
+            if c.aligns[idx] == 0 { c.aligns[idx] = al }
+        }
+        return
+    }
+}
+
+priv fn close_table_tag(mut c: StreamConverter, data: [u8], scan: TagScan) {
+    let f = scan.name_from
+    let t = scan.name_to
+    let id = tag_id(data, f, t)
+    if id == TAG_TH || id == TAG_TD {
+        c.in_cell = false
+        let text = collapse_cell(c.cell.view_of())
+        c.row.push(text)
+        return
+    }
+    if id == TAG_TR {
+        if c.row.len() > 0 {
+            if c.header_row { c.saw_header = true }
+            c.rows.push(c.row.clone())
+            c.row = []
+        }
+    }
+}
+
+priv fn cell_align(data: [u8], scan: TagScan) -> u8 {
+    let v = std.bytes.Bytes.new()
+    if attr_value(data, scan.attr_from, scan.attr_to, "align", mut v) {
+        if std.bytes.eq_ignore_ascii_case(v.view_of(), 0, v.len(), "center") { return 2 }
+        if std.bytes.eq_ignore_ascii_case(v.view_of(), 0, v.len(), "right") { return 3 }
+        if std.bytes.eq_ignore_ascii_case(v.view_of(), 0, v.len(), "left") { return 1 }
+    }
+    0
+}
+
+priv fn collapse_cell(raw: [u8]) -> str {
+    let b = std.bytes.Bytes.new()
+    let i: u64 = 0
+    let sp = false
+    while i < raw.len() {
+        let ch = raw[i]
+        if is_space(ch) {
+            sp = true
+        } else {
+            if sp && b.len() > 0 { b.push_byte(' ') }
+            sp = false
+            if ch == '|' { b.push_str("\\|") }
+            else if ch == '\n' { b.push_byte(' ') }
+            else { b.push_byte(ch) }
+        }
+        i += 1
+    }
+    b.into_str_lossy()
+}
+
+priv fn flush_table(mut c: StreamConverter) {
+    if c.in_cell {
+        c.in_cell = false
+        c.row.push(collapse_cell(c.cell.view_of()))
+    }
+    if c.row.len() > 0 {
+        c.rows.push(c.row.clone())
+        c.row = []
+    }
+    if c.rows.len() == 0 { return }
+    let cols = 0
+    for r in c.rows {
+        if r.len() > cols { cols = r.len() }
+    }
+    // header
+    let first = c.rows[0].clone()
+    write_table_row(mut c, first, cols)
+    // align
+    c.out.push_byte('|')
+    let i: u64 = 0
+    while i < cols {
+        let a: u8 = if i < c.aligns.len() { c.aligns[i] } else { 0 }
+        if a == 2 { c.out.push_str(" :---: |") }
+        else if a == 3 { c.out.push_str(" ---: |") }
+        else if a == 1 { c.out.push_str(" :--- |") }
+        else { c.out.push_str(" --- |") }
+        i += 1
+    }
+    c.out.push_byte('\n')
+    let r: u64 = 1
+    while r < c.rows.len() {
+        write_table_row(mut c, c.rows[r].clone(), cols)
+        r += 1
+    }
+    c.rows = []
+}
+
+priv fn write_table_row(mut c: StreamConverter, row: Vec<str>, cols: u64) {
+    c.out.push_byte('|')
+    let i: u64 = 0
+    while i < cols {
+        c.out.push_byte(' ')
+        if i < row.len() { c.out.push_str(row[i]) }
+        c.out.push_str(" |")
+        i += 1
+    }
+    c.out.push_byte('\n')
+    c.at_line_start = true
+}
+
+priv fn pre_language(data: [u8], scan: TagScan) -> str {
+    let cls = std.bytes.Bytes.new()
+    if attr_value(data, scan.attr_from, scan.attr_to, "class", mut cls) {
+        return language_from_class(cls.into_str_lossy())
+    }
+    if attr_value(data, scan.attr_from, scan.attr_to, "lang", mut cls) {
+        return cls.into_str_lossy()
+    }
+    ""
+}
+
+priv fn attr_u64(data: [u8], scan: TagScan, name: str, fallback: u64) -> u64 {
+    let v = std.bytes.Bytes.new()
+    if !attr_value(data, scan.attr_from, scan.attr_to, name, mut v) { return fallback }
+    let s = v.into_str_lossy()
+    std.num.parse_u64(s) ?? fallback
+}
+
+priv fn capture_meta(mut c: StreamConverter, data: [u8], scan: TagScan) {
+    let name = std.bytes.Bytes.new()
+    let prop = std.bytes.Bytes.new()
+    let content = std.bytes.Bytes.new()
+    let _ = attr_value(data, scan.attr_from, scan.attr_to, "name", mut name)
+    let _ = attr_value(data, scan.attr_from, scan.attr_to, "property", mut prop)
+    if !attr_value(data, scan.attr_from, scan.attr_to, "content", mut content) { return }
+    let decoded = decode_attr(content.view_of())
+    if std.bytes.eq_ignore_ascii_case(name.view_of(), 0, name.len(), "description") {
+        c.description = decoded.clone()
+    }
+    if std.bytes.eq_ignore_ascii_case(prop.view_of(), 0, prop.len(), "og:title") { c.og_title = decoded.clone() }
+    if std.bytes.eq_ignore_ascii_case(prop.view_of(), 0, prop.len(), "og:description") { c.og_description = decoded.clone() }
+    if std.bytes.eq_ignore_ascii_case(prop.view_of(), 0, prop.len(), "og:image") { c.og_image = decoded.clone() }
+    if std.bytes.eq_ignore_ascii_case(name.view_of(), 0, name.len(), "og:title") { c.og_title = decoded.clone() }
+    if std.bytes.eq_ignore_ascii_case(name.view_of(), 0, name.len(), "og:description") { c.og_description = decoded }
+}
+
+priv fn capture_link_rel(mut c: StreamConverter, data: [u8], scan: TagScan) {
+    let rel = std.bytes.Bytes.new()
+    let href = std.bytes.Bytes.new()
+    if !attr_value(data, scan.attr_from, scan.attr_to, "rel", mut rel) { return }
+    if !std.bytes.eq_ignore_ascii_case(rel.view_of(), 0, rel.len(), "canonical") { return }
+    if attr_value(data, scan.attr_from, scan.attr_to, "href", mut href) {
+        c.canonical = decode_attr(href.view_of())
+    }
+}
+
+priv fn decode_attr(raw: [u8]) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < raw.len() {
+        if raw[i] == '&' {
+            i = decode_entity(raw, i, raw.len(), mut out)
+        } else {
+            out.push_byte(raw[i])
+            i += 1
+        }
+    }
+    out.into_str_lossy()
+}
+
+priv fn open_link(mut c: StreamConverter, data: [u8], scan: TagScan) {
+    let hrefb = std.bytes.Bytes.new()
+    let _ = attr_value(data, scan.attr_from, scan.attr_to, "href", mut hrefb)
+    let raw = decode_attr(hrefb.view_of())
+    let href = bloodstream.clean_url(raw, c.opts.origin, c.opts.minimal)
+    if c.opts.minimal && (href.is_empty() || href == "#" || href.starts_with("javascript:")) {
+        c.in_link = true
+        c.href = ""
+        c.link_text_at = c.out.len()
+        return
+    }
+    flush_space(mut c)
+    c.out.push_byte('[')
+    c.in_link = true
+    c.href = href
+    c.link_text_at = c.out.len()
+    push_frame(mut c, "a", 6)
+}
+
+priv fn close_link(mut c: StreamConverter) {
+    if !c.in_link { return }
+    c.in_link = false
+    if c.href.is_empty() {
+        pop_kind(mut c, 6)
+        return
+    }
+    // empty link text
+    if c.opts.minimal && c.out.len() == c.link_text_at {
+        // drop the '['
+        if c.link_text_at > 0 { c.out.truncate(c.link_text_at - 1) }
+        pop_kind(mut c, 6)
+        c.href = ""
+        return
+    }
+    c.out.push_str("](")
+    c.out.push_str(c.href)
+    c.out.push_byte(')')
+    c.last_href = c.href.clone()
+    c.href = ""
+    pop_kind(mut c, 6)
+}
+
+priv fn emit_img(mut c: StreamConverter, data: [u8], scan: TagScan) {
+    let srcb = std.bytes.Bytes.new()
+    let altb = std.bytes.Bytes.new()
+    let _ = attr_value(data, scan.attr_from, scan.attr_to, "src", mut srcb)
+    let _ = attr_value(data, scan.attr_from, scan.attr_to, "alt", mut altb)
+    let src = bloodstream.clean_url(decode_attr(srcb.view_of()), c.opts.origin, c.opts.minimal)
+    let alt = decode_attr(altb.view_of())
+    if c.opts.minimal && alt.is_empty() { return }
+    flush_space(mut c)
+    c.out.push_str("![")
+    c.out.push_str(alt)
+    c.out.push_str("](")
+    c.out.push_str(src)
+    c.out.push_byte(')')
+}
+
+priv fn maybe_task(mut c: StreamConverter, data: [u8], scan: TagScan) {
+    let typ = std.bytes.Bytes.new()
+    if !attr_value(data, scan.attr_from, scan.attr_to, "type", mut typ) { return }
+    if !std.bytes.eq_ignore_ascii_case(typ.view_of(), 0, typ.len(), "checkbox") { return }
+    let checked = attr_flag(data, scan.attr_from, scan.attr_to, "checked")
+    if checked { c.out.push_str("[x] ") } else { c.out.push_str("[ ] ") }
+}
+
+priv fn write_heading_prefix(mut c: StreamConverter, level: u64) {
+    prefix_quote(mut c)
+    if level == 1 { c.out.push_str("# ") }
+    else if level == 2 { c.out.push_str("## ") }
+    else if level == 3 { c.out.push_str("### ") }
+    else if level == 4 { c.out.push_str("#### ") }
+    else if level == 5 { c.out.push_str("##### ") }
+    else { c.out.push_str("###### ") }
+    c.at_line_start = false
+    c.pending_space = false
+}
+
+priv fn write_list_marker(mut c: StreamConverter) {
+    prefix_quote(mut c)
+    let depth = if c.lists.len() > 0 { c.lists.len() - 1 } else { 0 }
+    let i: u64 = 0
+    while i < depth {
+        c.out.push_str("  ")
+        i += 1
+    }
+    if c.lists.len() == 0 {
+        c.out.push_str("- ")
+    } else {
+        let last = c.lists.len() - 1
+        if c.lists[last].ordered {
+            c.out.push_u64(c.lists[last].index)
+            c.out.push_str(". ")
+            c.lists[last].index += 1
+        } else {
+            c.out.push_str("- ")
+        }
+    }
+    c.at_line_start = false
+    c.pending_space = false
+}
+
+priv fn emit_text_run(mut c: StreamConverter, data: [u8], from: u64, to: u64, literal: bool) {
+    let i = from
+    while i < to {
+        if !literal && data[i] == '&' {
+            let tmp = std.bytes.Bytes.new()
+            let next = decode_entity(data, i, to, mut tmp)
+            emit_decoded(mut c, tmp.view_of())
+            i = next
+            continue
+        }
+        emit_text_byte(mut c, data[i])
+        i += 1
+    }
+}
+
+priv fn emit_decoded(mut c: StreamConverter, bytes: [u8]) {
+    let i: u64 = 0
+    while i < bytes.len() {
+        emit_text_byte(mut c, bytes[i])
+        i += 1
+    }
+}
+
+priv fn emit_text_byte(mut c: StreamConverter, b: u8) {
+    if c.in_title {
+        c.title_buf.push_byte(b)
+        return
+    }
+    if c.skip_depth > 0 { return }
+    if c.in_cell {
+        c.cell.push_byte(b)
+        return
+    }
+    if c.opts.interact {
+        if c.interact_open { c.interact_label.push_byte(b) }
+        return
+    }
+    if c.in_pre > 0 {
+        c.out.push_byte(b)
+        return
+    }
+    if is_space(b) {
+        if c.in_code > 0 {
+            c.out.push_byte(if b == '\n' || b == '\r' { ' ' } else { b })
+            return
+        }
+        c.pending_space = true
+        return
+    }
+    flush_space(mut c)
+    // escape markdown specials lightly in body text
+    if c.in_code == 0 && (b == '*' || b == '_' || b == '`' || b == '[' || b == ']') {
+        // keep brackets for now; converter emits its own
+        if b == '`' { c.out.push_byte('\\') }
+    }
+    c.out.push_byte(b)
+    c.at_line_start = false
+    c.wrote_any = true
+}
+
+priv fn flush_space(mut c: StreamConverter) {
+    if !c.pending_space { return }
+    c.pending_space = false
+    if c.at_line_start { return }
+    if c.out.len() == 0 { return }
+    c.out.push_byte(' ')
+}
+
+priv fn prefix_quote(mut c: StreamConverter) {
+    if c.quote == 0 { return }
+    if !c.at_line_start && c.out.len() > 0 { return }
+    let i: u64 = 0
+    while i < c.quote {
+        c.out.push_str("> ")
+        i += 1
+    }
+    c.at_line_start = false
+}
+
+priv fn ensure_nl(mut c: StreamConverter) {
+    c.pending_space = false
+    if c.out.len() == 0 { c.at_line_start = true; return }
+    let v = c.out.view_of()
+    if v[v.len() - 1] != '\n' { c.out.push_byte('\n') }
+    c.at_line_start = true
+}
+
+priv fn end_block(mut c: StreamConverter) {
+    c.pending_space = false
+    if c.out.len() == 0 { return }
+    ensure_nl(mut c)
+    let v = c.out.view_of()
+    if v.len() >= 2 && v[v.len() - 2] == '\n' { return }
+    c.out.push_byte('\n')
+    c.at_line_start = true
+}
+
+priv fn push_frame(mut c: StreamConverter, move name: str, kind: u8) {
+    if c.stack.len() >= 256 { return }
+    c.stack.push(Frame { name, kind })
+}
+
+priv fn pop_kind(mut c: StreamConverter, kind: u8) {
+    let i = c.stack.len()
+    while i > 0 {
+        i -= 1
+        if c.stack[i].kind == kind {
+            c.stack.truncate(i)
+            return
+        }
+    }
+}
+
+priv fn pop_name(mut c: StreamConverter, name: str) {
+    let i = c.stack.len()
+    while i > 0 {
+        i -= 1
+        if c.stack[i].name == name {
+            c.stack.truncate(i)
+            return
+        }
+    }
+}
+
+priv fn close_open(mut c: StreamConverter) {
+    if c.in_title {
+        c.in_title = false
+        c.title = bytes_lossy(c.title_buf.view_of())
+    }
+    if c.in_link { close_link(mut c) }
+    if c.in_pre > 0 {
+        c.in_pre = 0
+        ensure_nl(mut c)
+        c.out.push_str("```\n")
+    }
+    if c.in_table { flush_table(mut c) }
+    if c.opts.interact && c.interact_open { flush_interact(mut c) }
+}
+
+priv fn emit_frontmatter(c: StreamConverter, body: str) -> str {
+    let fm = std.bytes.Bytes.new()
+    let title = if !c.title.is_empty() { c.title.clone() } else { c.og_title.clone() }
+    let desc = if !c.description.is_empty() { c.description.clone() } else { c.og_description.clone() }
+    if title.is_empty() && desc.is_empty() && c.canonical.is_empty() && c.og_image.is_empty() {
+        return trim_output(body)
+    }
+    fm.push_str("---\n")
+    if !title.is_empty() { yaml_line(mut fm, "title", title) }
+    if !desc.is_empty() { yaml_line(mut fm, "description", desc) }
+    if !c.canonical.is_empty() { yaml_line(mut fm, "canonical", c.canonical) }
+    if !c.og_title.is_empty() { yaml_line(mut fm, "og_title", c.og_title) }
+    if !c.og_description.is_empty() { yaml_line(mut fm, "og_description", c.og_description) }
+    if !c.og_image.is_empty() { yaml_line(mut fm, "og_image", c.og_image) }
+    fm.push_str("---\n\n")
+    fm.push_str(trim_output(body))
+    fm.into_str_lossy()
+}
+
+priv fn yaml_line(mut out: std.bytes.Bytes, key: str, value: str) {
+    out.push_str(key)
+    out.push_str(": ")
+    let needs_quote = value.contains(":") || value.contains("#") || value.contains("\n") || value.starts_with(" ") || value.starts_with("'") || value.starts_with("\"")
+    if needs_quote {
+        out.push_byte('"')
+        let b: [u8] = value
+        let i: u64 = 0
+        while i < b.len() {
+            if b[i] == '"' || b[i] == '\\' { out.push_byte('\\') }
+            if b[i] == '\n' { out.push_str("\\n") } else { out.push_byte(b[i]) }
+            i += 1
+        }
+        out.push_byte('"')
+    } else {
+        out.push_str(value)
+    }
+    out.push_byte('\n')
+}
+
+priv fn trim_output(text: str) -> str {
+    let b: [u8] = text
+    let start: u64 = 0
+    while start < b.len() && (b[start] == '\n' || b[start] == '\r' || b[start] == ' ' || b[start] == '\t') { start += 1 }
+    let end = b.len()
+    while end > start && (b[end - 1] == '\n' || b[end - 1] == '\r' || b[end - 1] == ' ' || b[end - 1] == '\t') { end -= 1 }
+    if start == 0 && end == b.len() {
+        let out = text.clone()
+        if !out.is_empty() { out.push("\n") }
+        return out
+    }
+    let slice = std.bytes.Bytes.new()
+    slice.push_bytes(b[start..end])
+    let out = slice.into_str_lossy()
+    if !out.is_empty() { out.push("\n") }
+    out
+}
+
+// Interact helpers live in interact.blood; stubs overridden there via same namespace methods.
+priv fn handle_interact_tag(mut c: StreamConverter, data: [u8], scan: TagScan) {
+    bloodstream.interact_on_tag(mut c, data, scan)
+}
+
+priv fn flush_interact(mut c: StreamConverter) {
+    bloodstream.interact_flush(mut c)
+}
+
+// Accessors used by interact.blood
+pub fn StreamConverter.out_push(mut c: StreamConverter, s: str) { c.out.push_str(s) }
+pub fn StreamConverter.set_interact_open(mut c: StreamConverter, move kind: str, move sel: str) {
+    c.interact_open = true
+    c.interact_kind = kind
+    c.interact_sel = sel
+    c.interact_label.clear()
+}
+pub fn StreamConverter.take_interact(mut c: StreamConverter) -> (str, str, str) {
+    let label = bytes_lossy(c.interact_label.view_of())
+    c.interact_open = false
+    (c.interact_kind.clone(), c.interact_sel.clone(), label)
+}
+pub fn StreamConverter.interact_is_open(c: StreamConverter) -> bool { c.interact_open }

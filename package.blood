@@ -1,0 +1,8 @@
+/// Bloodstream: single-pass HTML-to-Markdown engine, CLI, and WASM core.
+Package {
+    name: "bloodstream"
+    version: "0.1.0"
+    src: "."
+    entry: "bloodstream.main"
+    ffi: Ffi { symbols: ["bloodstream_convert", "bloodstream_version"] }
+}

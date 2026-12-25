@@ -1,0 +1,115 @@
+---
+// The same comparison on the visitor's own computer. src/scripts/live.ts measures.
+import weights from "../data/weights.json";
+const kb = (n: number) => `${(n / 1000).toFixed(1)} KB`;
+const tools = [
+  { id: "bloodstream", name: "bloodstream", sub: "WASM", who: "us" },
+  { id: "mdream", name: "mdream 2.3.0", sub: "WASM", who: "mdream" },
+  { id: "turndown", name: "Turndown 7.2.2", sub: "JavaScript, with its GFM plugin", who: "other" },
+] as const;
+const pages = [
+  { id: "vuejs-docs", name: "Vue docs", size: "112 KB" },
+  { id: "wikipedia-small", name: "Wikipedia", size: "166 KB" },
+  { id: "github-markdown-complete", name: "GitHub Docs", size: "430 KB" },
+];
+---
+<section class="wrap" id="live">
+  <div class="head">
+    <h2>Run it on your computer</h2>
+    <p class="lede">Three converters take turns in this tab, on the same page. Nothing starts until you press the button, and nothing is sent anywhere.</p>
+  </div>
+  <form>
+    <div class="pick" role="group" aria-label="Test page">
+      {pages.map((p, i) => <button type="button" data-page={p.id} aria-pressed={String(i === 1)}>{p.name} <span>{p.size}</span></button>)}
+    </div>
+    <div class="pick" role="group" aria-label="Conversions">
+      {[100, 500].map((n) => <button type="button" data-runs={n} aria-pressed={String(n === 100)}>{n} conversions</button>)}
+    </div>
+    <button type="submit">Run the benchmark</button>
+  </form>
+  <ol>
+    {tools.map((t) => (
+      <li class={t.who} data-tool={t.id}>
+        <span class="tool">{t.name}<span>{t.sub}</span></span>
+        <span class="lane"><i></i></span>
+        <b>–</b>
+        <span class="sub"><span class="more">Not measured yet</span><span>{kb(weights[t.id].js + weights[t.id].wasm)} to download, gzipped</span></span>
+      </li>
+    ))}
+  </ol>
+  <p class="say" role="status"></p>
+  <p class="note">The time is the median for one conversion, from a string to a string, after a warm-up. Browsers round their clocks, so quick conversions are timed several at once and divided. About half of bloodstream’s time here or more goes into turning the string into UTF-8, which Node does not need, so its lead is smaller than in the recorded results. Turndown stops after five seconds if it is not done. Other tabs and a low battery change the result.</p>
+</section>
+
+<style>
+  section { padding-bottom: 0 !important; }
+  .head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1.4rem 3rem; }
+  h2 { flex: 1 1 24rem; max-width: 9em; }
+  .lede { flex: 0 1 27rem; margin: 0; }
+  form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.9rem 2rem; margin-top: 2rem; }
+  .pick span { opacity: 0.7; }
+  [type="submit"] { margin-left: auto; padding: 0.7rem 1.3rem; border: 0; border-radius: 2px; background: var(--ink); color: var(--paper); font-weight: 600; cursor: pointer; }
+  [type="submit"]:hover:enabled { background: var(--blood); color: #fff; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  ol { margin: 1.6rem 0 0; padding: 0; list-style: none; }
+  li { display: grid; grid-template-columns: 14rem minmax(0, 1fr) 8.5rem; align-items: center; gap: 0.15rem 1rem; padding-block: 0.9rem; border-top: 1px solid var(--edge); }
+  .tool { font-weight: 640; line-height: 1.25; }
+  .tool span { display: block; font-size: 0.88rem; font-weight: 400; color: var(--soft); }
+  i { display: block; width: 0; height: 1.9rem; background: rgb(var(--vein-rgb) / 0.3); transition: width 0.4s ease-out; }
+  .mdream i { background: var(--vein); }
+  .us i { background: var(--blood); }
+  b { text-align: right; font-size: 1.6rem; font-weight: 720; font-stretch: 76%; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .sub { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 0 1.6rem; font-size: 0.92rem; color: var(--soft); font-variant-numeric: tabular-nums; }
+  .say { min-height: 1.6em; margin-top: 0.4rem; padding-top: 0.9rem; border-top: 1px solid var(--edge); font-weight: 600; }
+  .note { max-width: 48rem; margin-top: 0.6rem; font-size: 0.92rem; color: var(--soft); }
+  @media (max-width: 48rem) {
+    li { grid-template-columns: minmax(0, 1fr) auto; }
+    .lane { grid-row: 2; grid-column: 1 / -1; }
+    i { height: 1rem; }
+    .sub { grid-column: 1 / -1; }
+    [type="submit"] { width: 100%; margin: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) { i { transition: none; } }
+</style>
+
+<script>
+  import { ms } from "../data/results";
+  import { run } from "../scripts/live";
+  const at = document.querySelector<HTMLElement>("#live")!, form = at.querySelector("form")!, say = at.querySelector(".say")!;
+  let page = "wikipedia-small", runs = 100;
+  const rows = new Map([...at.querySelectorAll<HTMLElement>("li")].map((li) => [li.dataset.tool!, li]));
+  const clear = () => rows.forEach((li) => {
+    li.querySelector("i")!.style.width = "0";
+    li.querySelector("b")!.textContent = "–";
+    li.querySelector(".more")!.textContent = "Not measured yet";
+  });
+  form.addEventListener("click", (e) => {
+    const b = (e.target as Element).closest<HTMLButtonElement>("[data-page], [data-runs]");
+    if (!b) return;
+    if (b.dataset.page) page = b.dataset.page; else runs = +b.dataset.runs!;
+    b.parentElement!.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    clear();
+    say.textContent = "";
+  });
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const buttons = form.querySelectorAll("button");
+    buttons.forEach((b) => (b.disabled = true));
+    clear();
+    try {
+      const results = await run(page, runs, (text) => (say.textContent = text));
+      const slowest = Math.max(...results.map((r) => r.median));
+      for (const r of results) {
+        const li = rows.get(r.tool)!;
+        li.querySelector("i")!.style.width = `max(3px, ${(100 * r.median) / slowest}%)`;
+        li.querySelector("b")!.textContent = ms(r.median);
+        li.querySelector(".more")!.textContent = `${ms(r.least)} at best, ${r.speed < 10 ? r.speed.toFixed(1) : Math.round(r.speed).toLocaleString("en-US")} MB/s, ${r.runs.toLocaleString("en-US")} conversions`;
+      }
+      const [us, them] = ["bloodstream", "mdream"].map((t) => results.find((r) => r.tool === t)!.median);
+      say.textContent = us <= them ? `Here, bloodstream is ${(them / us).toFixed(1)} times as fast as mdream.` : `Here, mdream is ${(us / them).toFixed(1)} times as fast as bloodstream.`;
+    } catch {
+      say.textContent = "The benchmark could not be loaded. Reload the page to try again.";
+    }
+    buttons.forEach((b) => (b.disabled = false));
+  });
+</script>

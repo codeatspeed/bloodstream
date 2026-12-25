@@ -15,11 +15,20 @@ bench/rust-compare/target/
 bench/mdream-pure/Cargo.lock
 # Build output: `sh scripts/build.sh`
 dist/bloodstream
-npm/wasm/
-npm/platforms/*/bloodstream
-npm/platforms/*/bloodstream.exe
-# Copied from dist/ by site/scripts/wasm.mjs
+npm/dist/
+npm/native/
+npm/LICENSE
+npm/*.tgz
+# Made by site/scripts/prepare.mjs
 site/public/wasm/
+site/public/live/
+site/public/SKILL.md
+site/src/data/weights.json
 site/node_modules/
 site/dist/
 site/.astro/
+test/parity/node_modules/
+test/parity/package/
+test/parity/.wrangler/
+test/parity/site-*/
+test/parity/runtime-*/

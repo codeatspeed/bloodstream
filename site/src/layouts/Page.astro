@@ -15,6 +15,7 @@ const image = new URL(`${base}/card.png`, Astro.site);
     <title>{title}</title>
     <meta name="description" content={description} />
     <link rel="canonical" href={new URL(Astro.url.pathname, Astro.site)} />
+    <link rel="alternate" type="text/markdown" href={`${Astro.url.pathname.replace(/\/?$/, "/")}index.md`} />
     <link rel="icon" type="image/svg+xml" href={`${base}/favicon.svg`} />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />

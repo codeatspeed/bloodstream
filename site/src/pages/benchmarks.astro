@@ -1,5 +1,6 @@
 ---
 // The numbers come from bench/out/results.json, and the text from BENCHMARKS.md.
+import Live from "../components/Live.astro";
 import Results from "../components/Results.astro";
 import Doc from "../layouts/Doc.astro";
 import * as text from "../../../BENCHMARKS.md";
@@ -7,6 +8,7 @@ import { html, sections } from "../scripts/text";
 const parts = sections(await html(text, ""));
 ---
 <Doc title="bloodstream benchmarks" description="bloodstream against mdream and eleven other HTML to Markdown converters, on the test pages mdream uses, with every missed target and the commands to repeat it." heading="Same pages, same settings." parts={parts}>
-  <Fragment slot="lede">bloodstream against mdream and the converters mdream compares itself with, on the seven pages from its repository. Choose what to compare. The tables, the method and the missed targets are below.</Fragment>
+  <Fragment slot="lede">bloodstream against mdream and the converters mdream compares itself with, on the seven pages from its repository. Choose what to compare, or run it in your browser. The tables, the method and the missed targets are below.</Fragment>
   <Results />
+  <Live />
 </Doc>

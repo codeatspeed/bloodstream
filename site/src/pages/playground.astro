@@ -20,6 +20,7 @@ import Page from "../layouts/Page.astro";
       </div>
       <fieldset>
         <label class="check"><input type="checkbox" name="frontmatter" /> Metadata</label>
+        <label class="check"><input type="checkbox" name="plain" /> No links</label>
         <label>Page address <input name="origin" placeholder="https://example.com/" spellcheck="false" /></label>
         <label>Drop <input name="exclude" placeholder=".ad, #comments" spellcheck="false" /></label>
         <label>Keep <input name="include" placeholder="nav#toc" spellcheck="false" /></label>
@@ -31,7 +32,7 @@ import Page from "../layouts/Page.astro";
         <textarea id="html" spellcheck="false" autocapitalize="off" autocomplete="off">{sample}</textarea>
       </div>
       <div class="pane">
-        <div class="bar"><span id="out-name" hidden>Map</span><View /><span class="size" id="out-size" aria-live="polite">Loading the converter</span><button type="button" id="copy">Copy</button></div>
+        <div class="bar"><span id="out-name" hidden>Map</span><View /><span class="size" id="out-size">Loading the converter</span><span class="size" id="saved" title="Estimated, without the vocabulary of a model"></span><button type="button" id="copy">Copy</button></div>
         <pre id="out" tabindex="0" aria-label="Output"></pre>
       </div>
     </div>
@@ -64,7 +65,9 @@ import Page from "../layouts/Page.astro";
   .pane:has(textarea:focus-visible) { outline: 2px solid var(--vein); outline-offset: 2px; }
   .pane :global(.md) { flex: 1; min-height: 0; padding: 0.8rem 1.15rem 1.4rem; }
   #out { white-space: pre-wrap; overflow-wrap: anywhere; }
-  @media (max-width: 30rem) { .pane + .pane .bar { flex-wrap: wrap; } .pane + .pane .size { order: 1; flex: 1 1 100%; } }
+  #saved { color: var(--cell-blood); }
+  .pane + .pane .bar { flex-wrap: wrap; row-gap: 0.3rem; }
+  @media (max-width: 75rem) { .pane + .pane .size { order: 1; } }
   @media (max-width: 52rem) { .panes { grid-template-columns: minmax(0, 1fr); } .pane { height: 22rem; } fieldset label:not(.check) { display: flex; justify-content: space-between; align-items: center; width: 100%; } fieldset { width: 100%; } fieldset input:not([type="checkbox"]) { width: 65%; } }
 </style>
 
@@ -81,14 +84,23 @@ import Page from "../layouts/Page.astro";
     const engine = await load();
     const show = async () => {
       const mine = ++turn, source = opened ?? html.value, field = (name: string) => (form.elements.namedItem(name) as HTMLInputElement);
-      const options = { minimal: mode === "minimal", frontmatter: field("frontmatter").checked, origin: field("origin").value.trim(), exclude: field("exclude").value, include: field("include").value };
-      const started = performance.now();
-      const text = mode === "interact" ? await engine.interact(source) : engine.htmlToMarkdown(source, options);
-      const took = performance.now() - started;
-      if (mine !== turn) return;
+      const options = { minimal: mode === "minimal", links: !field("plain").checked, frontmatter: field("frontmatter").checked, origin: field("origin").value.trim(), exclude: field("exclude").value, include: field("include").value };
+      let text = "", took = 0;
+      if (mode === "interact") {
+        text = (await engine.interact(source)).text;
+        if (mine !== turn) return;
+      } else {
+        // Browsers round their clocks, so a short page is converted until 4 ms are over.
+        const started = performance.now();
+        let runs = 0;
+        do { text = engine.htmlToMarkdown(source, options); runs++; took = performance.now() - started; } while (took < 4 && runs < 200);
+        took /= runs;
+      }
       put(text, mode !== "interact", options.origin);
+      const before = engine.estimateTokens(source), saved = Math.round(100 * (1 - engine.estimateTokens(text) / before));
       at("#in-size").textContent = bytes(source);
-      size.textContent = `${bytes(text)} in ${took < 0.1 ? "under 0.1" : took.toFixed(1)} ms`;
+      size.textContent = bytes(text) + (mode === "interact" ? "" : ` in ${took < 0.01 ? "under 0.01" : took.toFixed(2)} ms`);
+      at("#saved").textContent = before && saved > 0 ? `About ${saved}% fewer tokens` : "";
     };
     for (const b of modes) b.addEventListener("click", () => {
       mode = b.dataset.mode!;

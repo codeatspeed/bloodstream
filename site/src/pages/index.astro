@@ -13,7 +13,7 @@ const kb = (n: number) => Math.round(n / 1000);
 const wasm = raw.size[0], tokens = row("tokens", flow.page), took = row("pure", flow.page)["bloodstream --minimal"] as number;
 const fewer = 100 * (1 - (tokens["bloodstream --minimal"] as number) / (tokens.html as number));
 ---
-<Page title="bloodstream: HTML to Markdown in one pass" description="bloodstream turns HTML into clean Markdown for language models. One pass, no DOM, no dependencies: a native command line program and a 77 KB WASM module.">
+<Page title="bloodstream: HTML to Markdown in one pass" description="bloodstream turns HTML into clean Markdown for language models. One pass, no DOM, no dependencies: a native command line program, a 78 KB WASM module and a TypeScript package.">
   <header>
     <div class="wrap">
       <Header />
@@ -50,11 +50,11 @@ const fewer = 100 * (1 - (tokens["bloodstream --minimal"] as number) / (tokens.h
 <span class="loc">$</span> cd bloodstream
 <span class="loc">$</span> sh scripts/build.sh
 <span class="loc">$</span> curl -s https://example.com | dist/bloodstream --minimal</pre></div>
-          <p>You need <a href="https://github.com/anomalyco/blood">Blood</a> 0.0.22 and LLVM. There is no package or download yet. <a href={`${base}guide/`}>Read the guide</a></p>
+          <p>You need <a href="https://github.com/anomalyco/blood">Blood</a> 0.0.22, Node.js and LLVM. The npm package is ready but not published yet. <a href={`${base}guide/`}>Read the guide</a></p>
         </div>
         <ul>
           <li><strong>It is early.</strong> Blood is a pre-alpha language, so expect rough edges.</li>
-          <li><strong>Only the Apple silicon program has been built.</strong> The WASM module runs everywhere else.</li>
+          <li><strong>There is no program for Intel Macs.</strong> It is built for Apple silicon, Linux and Windows. The WASM module runs everywhere else.</li>
           <li><strong>It does not run scripts.</strong> A page that builds itself in the browser has to be rendered first.</li>
         </ul>
       </div>

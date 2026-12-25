@@ -45,3 +45,9 @@ test "JSON strings escape quotes and control characters" {
     push_json_string(mut b, "a\"b\\c\n\t\u{1}é")
     bloodstream.engine.same(b.into_str_lossy(), "\"a\\\"b\\\\c\\n\\t\\u0001é\"")
 }
+
+test "no_links keeps the text of links and images" {
+    let html = "<p>See <a href=/a title=t>the <b>map</b></a>, <img src=x.png alt='a cat'><img src=y.png>.</p><a href=/><img src=l.png alt=Home></a>"
+    let got = bloodstream.engine.html_to_markdown(html, Options { no_links: true })
+    bloodstream.engine.same(got, "See the **map**, a cat.\n\nHome\n")
+}

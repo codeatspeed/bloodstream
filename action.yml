@@ -1,0 +1,29 @@
+name: bloodstream
+description: Write Markdown versions of the HTML pages of a site, with llms.txt and llms-full.txt
+author: codeatspeed
+branding:
+  icon: file-text
+  color: red
+inputs:
+  input-dir:
+    description: Directory with the built HTML, such as dist
+    required: true
+  output-dir:
+    description: Where the Markdown goes. Next to the HTML if this is not set
+  minimal:
+    description: Keep the content and drop menus, forms and hidden elements
+    default: "true"
+  frontmatter:
+    description: Start every file with YAML from the title and the meta tags
+    default: "true"
+  site-url:
+    description: Address of the site, to make links absolute
+  llms-txt:
+    description: Write llms.txt and llms-full.txt
+    default: "true"
+outputs:
+  pages:
+    description: Number of pages that were converted
+runs:
+  using: node24
+  main: dist/action/index.mjs

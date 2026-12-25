@@ -2,7 +2,8 @@ namespace bloodstream.wasm
 
 // WebAssembly surface. Every call that produces text fills the converter's result buffer, which
 // JavaScript copies out with `bloodstream_read`. Handles come from `std.hot`, which rejects stale
-// ones. Flags: 1 = minimal, 2 = frontmatter. Interact mode is in `wasm_interact.blood`.
+// ones. Flags: 1 = minimal, 2 = frontmatter, 4 = metadata,
+// 8 = no links. Interact mode is in `wasm_interact.blood`.
 
 struct State {
     stream: bloodstream.engine.StreamConverter
@@ -23,6 +24,8 @@ pub fn bloodstream_open(flags: u32, config: [u8]) -> u64 {
     let opts = bloodstream.Options {
         minimal: (flags & 1) != 0
         frontmatter
+        metadata: (flags & 4) != 0
+        no_links: (flags & 8) != 0
         origin: bloodstream.engine.bytes_of(config[..a])
         exclude
         include
@@ -57,6 +60,18 @@ pub fn bloodstream_end(handle: u64, chunk: [u8]) -> u32 {
         s.result = bloodstream.engine.frontmatter(s.stream.meta)
         s.stream.take(mut s.result)
     } else { s.result = s.stream.take_rest() }
+    s.result.len().to_u32()
+}
+
+/// Put the metadata that the page had so far in the result, as a JSON object. Returns its size.
+@export("bloodstream_meta")
+pub fn bloodstream_meta(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.result.clear()
+    bloodstream.engine.put(mut s.result, '{')
+    bloodstream.push_json_meta(mut s.result, s.stream.meta)
+    bloodstream.engine.put(mut s.result, '}')
     s.result.len().to_u32()
 }
 

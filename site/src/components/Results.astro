@@ -12,7 +12,7 @@ const start = 1;
     {pages.map((p, i) => <button type="button" data-page={i} aria-pressed={String(i === start)}>{p.name} <span>{p.size}</span></button>)}
   </div>
   <ol set:html={draw(sets[0].bars[start])} />
-  <p class="note">Shorter is better everywhere. Recorded on an Apple M2 with mdream 2.3.0: nothing is measured on your computer.</p>
+  <p class="note">Shorter is better everywhere. Recorded on an Apple M2 with mdream 2.3.0. <a href="#live">Measure it on your own computer</a></p>
 </section>
 
 <style>

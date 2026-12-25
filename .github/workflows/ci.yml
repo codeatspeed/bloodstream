@@ -59,6 +59,10 @@ jobs:
           sudo apt-get install -y -qq clang-18 lld-18 llvm-18 > /dev/null
           echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
           echo BLOOD_CC=/usr/lib/llvm-18/bin/clang >> "$GITHUB_ENV"
+      - name: Build for every x64 processor since 2009
+        if: contains(matrix.target, 'x64')
+        # Blood's default needs AVX2. Without it the program would stop halfway, after reading its input.
+        run: echo BLOOD_CPU=x86-64-v2 >> "$GITHUB_ENV"
       - run: blood test
       - run: sh scripts/native.sh
       - name: Is it the program we think it is?
@@ -66,6 +70,16 @@ jobs:
           echo '<h1>Hi</h1><p>a <b>b</b></p>' | dist/bloodstream
           dist/bloodstream --pure-bench bench/fixtures/wikipedia-small.html
           case "$RUNNER_OS" in Linux) ldd dist/bloodstream || true; objdump -T dist/bloodstream | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1 ;; esac
+      - name: It runs on a processor without AVX2
+        if: matrix.target == 'linux-x64'
+        run: |
+          sudo apt-get install -y -qq qemu-user > /dev/null
+          for page in wikipedia-small mdn-array nuxt-example; do
+            for mode in --minimal --json "--mode interact" "--split 200"; do
+              dist/bloodstream $mode bench/fixtures/$page.html > want
+              qemu-x86_64 -cpu Nehalem dist/bloodstream $mode < bench/fixtures/$page.html | cmp - want
+            done
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-${{ matrix.target }}

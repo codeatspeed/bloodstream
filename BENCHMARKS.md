@@ -4,7 +4,7 @@ Measured on the machine below on 2026-12-25 by the scripts in `bench/`, on the t
 
 ## Setup
 
-- Apple M2 (8 cores), 16 GB, macOS 27.0.1, on battery power
+- Apple M2 (8 cores), 16 GB, macOS 27.0.1. Whether it ran on battery or mains power was not recorded
 - Blood 0.0.22 (`#609f4152`), Rust 1.100.1, Node 24.24.0, hyperfine 2.0.0
 - mdream 2.3.0: Rust library, CLI, native addon, WASM and `@mdream/js`
 - JavaScript: turndown 7.2.2 with turndown-plugin-gfm 1.0.2, node-html-markdown 2.0.0, rehype-remark 10.0.1 with remark-gfm 4.0.1, `@kreuzberg/html-to-markdown-node` 3.7.2

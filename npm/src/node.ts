@@ -1,12 +1,15 @@
-// Node.js, Bun and Deno: the modules are read from disk at the first call.
-import { readFileSync } from 'node:fs'
+// Node.js, Bun and Deno. The modules are JavaScript files with the bytes in them, and not .wasm files
+// that are read from disk, because bundlers for servers do not take those along.
+import core from 'wasm:bloodstream'
 import { initFrom, setLoaders, type WasmSource } from './engine.js'
 
 export * from './api.js'
 
-declare const WASM_DIR: string
-const file = (name: string) => new WebAssembly.Module(readFileSync(new URL(WASM_DIR + name, import.meta.url)))
-setLoaders({ core: () => file('bloodstream.wasm'), interact: () => file('bloodstream-interact.wasm') })
+const bytes = (base64: string) => new Uint8Array(Buffer.from(base64, 'base64'))
+setLoaders({
+  core: () => new WebAssembly.Module(bytes(core)),
+  interact: () => import('wasm:bloodstream-interact').then(module => bytes(module.default)),
+})
 
 /** Not needed here: the converter loads itself. With `source`, it uses that module instead. */
 export async function init(source?: WasmSource): Promise<void> {

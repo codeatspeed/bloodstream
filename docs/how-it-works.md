@@ -58,5 +58,5 @@ the original. On the [seven mdream pages](../BENCHMARKS.md#is-any-text-lost) no 
 ## Native and WASM
 
 The same source builds the command line program and the WASM module. The module has no imports. It
-is 77 KB, or 36 KB compressed, because everything that writes output goes through a few small
+is 78 KB, or 37 KB compressed, because everything that writes output goes through a few small
 shared functions. Interact mode is a second module that loads when it is first used.

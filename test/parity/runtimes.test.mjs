@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -31,6 +32,15 @@ test('Node.js', () => assert.equal(spawnSync(process.execPath, ['main.mjs'], { c
 
 test('Bun', { skip: !has('bun') && 'not installed' }, () => {
   const run = spawnSync('bun', ['main.mjs'], { cwd: root, encoding: 'utf8' })
+  assert.equal(run.stdout.trim(), WANT, run.stderr)
+})
+
+test('a server that a bundler has put into one folder, without node_modules', async () => {
+  const { rolldown } = await import('rolldown')
+  const out = mkdtempSync(join(tmpdir(), 'bundled-'))
+  after(() => rmSync(out, { recursive: true, force: true }))
+  await (await rolldown({ input: join(root, 'main.mjs'), platform: 'node', logLevel: 'silent' })).write({ dir: out, entryFileNames: '[name].mjs', chunkFileNames: '[name].mjs' })
+  const run = spawnSync(process.execPath, [join(out, 'main.mjs')], { cwd: out, encoding: 'utf8' })
   assert.equal(run.stdout.trim(), WANT, run.stderr)
 })
 

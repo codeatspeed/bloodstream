@@ -1,22 +1,30 @@
 # Guide
 
-## Build it
+## Install it
 
-There is no published package or download yet, so you build it from source. You need
-[Blood](https://github.com/anomalyco/blood) 0.0.22, and for the WASM modules LLVM with `wasm-ld`
-and `wasm-opt`. On macOS:
+The package is not on npm yet. When it is, this will be all:
+
+```sh
+npm install bloodstream          # for JavaScript
+npx bloodstream --help           # the command line program
+```
+
+Until then, build it from source. You need [Blood](https://github.com/anomalyco/blood) 0.0.22, Node.js, and
+LLVM with `wasm-ld` and `wasm-opt`. On macOS:
 
 ```sh
 brew install llvm lld binaryen
 git clone https://github.com/codeatspeed/bloodstream && cd bloodstream
 sh scripts/build.sh
+npm install ./npm                # in your own project, with the path to this folder
 ```
 
-That writes `dist/bloodstream`, one file with no dependencies, and two WASM modules. Copy the
-binary to any directory on your `PATH`.
+That also writes `dist/bloodstream`, the command line program as one file. Copy it to any directory on
+your `PATH`. `sh scripts/native.sh` builds only this file and needs only Blood.
 
-Only the Apple silicon build has been made and tested. The WASM build runs wherever Node or a
-browser does. An Intel Mac build is blocked by a [compiler bug](../REPRO.md).
+The native program is built and tested for macOS on Apple silicon, Linux on x64 and arm64, and Windows
+on x64. Everywhere else the package runs the same converter as WASM, with the same options. An Intel Mac
+program is blocked by a [compiler bug](../REPRO.md).
 
 ## Convert a page
 
@@ -28,7 +36,8 @@ bloodstream page.html -o page.md
 It reads a file or stdin and writes GitHub Flavored Markdown. Input is read as UTF-8.
 
 `--origin https://example.com/docs/` makes relative links absolute. `--frontmatter` starts the
-output with YAML from the title, the meta tags and the canonical link.
+output with YAML from the title, the meta tags and the canonical link. `--json` gives the metadata and
+the Markdown as one JSON object.
 
 ## Spend fewer tokens
 
@@ -40,6 +49,10 @@ output with YAML from the title, the meta tags and the canonical link.
 - writes compact tables.
 
 On the [test pages](../BENCHMARKS.md#tokens) this leaves 5 to 49 % of the tokens of the HTML.
+
+`--no-links` writes only the text of links and the descriptions of images. Use it when the model has to
+read a page and not to follow its links. On a long Wikipedia list it goes
+from 51 % fewer tokens to 74 %.
 
 Without `--minimal`, all visible text stays, menus included.
 
@@ -73,41 +86,155 @@ bloodstream page.html --mode interact
 ```
 
 Instead of Markdown, this lists every button, link and form field with a unique CSS selector and a
-label. A browser agent can pick a target from that without reading the page.
+label. A browser agent can pick a target from that without reading the page:
+
+```js
+import { interact } from 'bloodstream'
+
+const { elements, text } = await interact(await page.content())   // page is from Playwright
+// Give text to the model, and click what it picks.
+await page.click(elements.find(e => e.label === 'Sign in').selector)
+```
+
+For coding agents there is a [skill](../SKILL.md) that explains the command line program.
+
+## JavaScript
+
+```js
+import { htmlToMarkdown, streamHtmlToMarkdown, convert, splitMarkdown } from 'bloodstream'
+
+htmlToMarkdown(html, { minimal: true, origin: 'https://example.com/', exclude: '.ad' })
+
+// Markdown comes out while HTML is still coming in.
+for await (const part of streamHtmlToMarkdown(response.body, { minimal: true })) process.stdout.write(part)
+
+const { markdown, title, description, canonical, og } = convert(html)
+const chunks = splitMarkdown(markdown, { maxTokens: 800 })   // [{ text, tokens }]
+```
+
+The options are `minimal`, `frontmatter`, `links`, `origin`, `exclude` and `include`, and do what they do
+on the command line. `links: false` is `--no-links`.
+
+It works in Node.js 20 and newer, Bun, Deno, Cloudflare Workers and browsers. There is an entry for
+Vercel’s edge runtime too. Input can be a string or bytes. In a browser, give it the bytes of a page if you
+have them: turning a string into UTF-8 takes longer there than converting it.
+
+```js
+// A Cloudflare Worker
+import { streamHtmlToMarkdown } from 'bloodstream'
+
+export default {
+  async fetch() {
+    const page = await fetch('https://example.com/')
+    const markdown = streamHtmlToMarkdown(page.body, { minimal: true }).pipeThrough(new TextEncoderStream())
+    return new Response(markdown, { headers: { 'content-type': 'text/markdown; charset=utf-8' } })
+  },
+}
+```
+
+If a bundler cannot find the WASM module, load it yourself:
+
+```js
+import { htmlToMarkdown, init } from 'bloodstream/manual'
+
+await init(fetch('/bloodstream.wasm'))
+```
+
+## Serve Markdown from your site
+
+`bloodstream/middleware` answers clients that send `Accept: text/markdown`, or ask for `/page.md`, with
+the Markdown of the page. Everybody else gets the HTML.
+
+```js
+import { Hono } from 'hono'
+import { createMarkdownMiddleware } from 'bloodstream/middleware'
+
+const app = new Hono()
+app.use(createMarkdownMiddleware({ minimal: true }))
+```
+
+Without Hono, call it with a `Request` and a function that answers one:
+`createMarkdownMiddleware()(request, handler)`. The page is converted as it streams. With `tokens: true` it
+is converted as a whole, and an `X-Markdown-Tokens` header gives the estimated size.
+
+In Next.js, in `proxy.js` (`middleware.js` before version 16):
+
+```js
+import { NextResponse } from 'next/server'
+import { createMarkdownMiddleware, wantsMarkdown } from 'bloodstream/middleware'
+
+const markdown = createMarkdownMiddleware({ minimal: true })
+
+export const proxy = request =>
+  wantsMarkdown(request) ? markdown(request, page => fetch(page)) : NextResponse.next()
+export const config = { matcher: '/((?!_next/).*)' }
+```
+
+In Nuxt, in `server/middleware/markdown.ts`:
+
+```js
+import { createMarkdownMiddleware, wantsMarkdown } from 'bloodstream/middleware'
+
+const markdown = createMarkdownMiddleware({ minimal: true })
+
+export default defineEventHandler(event => {
+  const request = toWebRequest(event)
+  if (wantsMarkdown(request)) return markdown(request, page => fetch(page))
+})
+```
+
+Both ask the site itself for the HTML, so the page is made as usual. Tried with Next.js 16.5 and Nuxt 4.7.
+
+## Vite
+
+```js
+// vite.config.js
+import bloodstream from 'bloodstream/vite'
+
+export default { plugins: [bloodstream({ minimal: true, siteUrl: 'https://example.com/' })] }
+```
+
+`vite` and `vite preview` then answer like the middleware does, and `vite build` writes a `.md` file next to
+every HTML file, with `llms.txt` and `llms-full.txt`.
 
 ## A whole site
+
+From a directory of HTML files:
 
 ```sh
 bloodstream llms ./site --origin https://example.com
 ```
 
-This writes a `.md` file next to every HTML file in the directory, plus `llms.txt` and
-`llms-full.txt`.
+This writes a `.md` file next to every HTML file, plus `llms.txt` and `llms-full.txt`. In GitHub Actions:
 
-## JavaScript
-
-```js
-import { htmlToMarkdown, StreamConverter, interact } from './dist/bloodstream.js'
-
-htmlToMarkdown('<h1>Hello</h1>', { minimal: true, origin: 'https://example.com/', exclude: '.ad' })
-
-const converter = new StreamConverter({ minimal: true })
-for await (const chunk of response.body) process.stdout.write(converter.push(chunk))
-process.stdout.write(converter.finish())
-
-await interact('<button>Go</button>')   // button button:nth-of-type(1) "Go"
+```yaml
+- uses: codeatspeed/bloodstream@main
+  with:
+    input-dir: dist
+    site-url: https://example.com/
 ```
 
-It works in Node, Bun, Deno, browsers and workers. The options `minimal`, `frontmatter`, `origin`,
-`exclude` and `include` do what they do on the command line. Splitting, JSON and `llms` are only in
-the native program.
+`output-dir`, `minimal`, `frontmatter` and `llms-txt` can be set too. This website is
+[made into Markdown](https://codeatspeed.github.io/bloodstream/llms.txt) the same way.
+
+From a site that is online, with the npm package:
+
+```sh
+npx bloodstream crawl https://example.com/docs/ --include '/docs/**' --max-pages 50 --out docs
+```
+
+It reads the sitemap, or follows links if there is none, stays on the site, and respects `robots.txt`.
+`--include` and `--exclude` are paths here, where `*` stays within one part of a path and `**` does not.
+`--playwright` loads the pages in a browser, for sites that need scripts. That needs
+`npm install playwright`. `crawlSite` from `bloodstream/crawl` does the same from JavaScript.
 
 ## Limits
 
 - It is built in pre-alpha Blood. Expect rough edges.
 - With `--minimal`, no Markdown comes out until `<main>` starts or the page ends. `--frontmatter`
   holds everything back until the end.
-- Bytes that are not valid UTF-8 become U+FFFD. Other encodings are not detected.
+- Bytes that are not valid UTF-8 become U+FFFD. Other encodings are only read by the middleware and the
+  crawler.
 - Named entities cover HTML 4, not the full HTML 5 list.
 - Elements nested more than 512 deep keep their text but lose their formatting.
 - It does not run scripts. A page that builds itself in the browser has to be rendered first.

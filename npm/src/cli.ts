@@ -115,7 +115,9 @@ async function llms(args: string[]): Promise<void> {
     const pages = await convertDirectory(dir, { minimal: true, siteUrl }, true)
     await print(`wrote llms.txt and llms-full.txt (${pages.length} pages)\n`)
   } catch (error) {
-    throw new Failure(`cannot read or write ${(error as NodeJS.ErrnoException).path ?? dir}`, 1)
+    // Windows gives the whole path of a directory that was named with a relative one.
+    const { path = dir } = error as NodeJS.ErrnoException
+    throw new Failure(`cannot read or write ${resolve(path) === resolve(dir) ? dir : path}`, 1)
   }
 }
 

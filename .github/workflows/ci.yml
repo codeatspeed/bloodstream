@@ -151,3 +151,23 @@ jobs:
         working-directory: test/parity
       - run: npm test
         working-directory: test/parity
+
+  # Systems where the native program cannot start, so that the command has to use WASM.
+  fallback:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["node:24-alpine", "node:20-bullseye"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: package
+      - run: |
+          docker run --rm -v "$PWD/package:/package:ro" -w /tmp "${{ matrix.image }}" sh -euc '
+            npm install --silent /package/*.tgz
+            echo "<h1>Hi</h1>" | npx bloodstream --minimal > out 2> err
+            test "$(cat out)" = "# Hi" && test ! -s err'

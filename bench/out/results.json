@@ -3,80 +3,80 @@
   "pure": [
     {
       "fixture": "wikipedia-small",
-      "bloodstream": 0.09675,
-      "mdream": 0.328083,
-      "bloodstream --minimal": 0.052416,
-      "mdream minimal": 0.436375
+      "bloodstream": 0.098625,
+      "mdream": 0.329042,
+      "bloodstream --minimal": 0.052417,
+      "mdream minimal": 0.441667
     },
     {
       "fixture": "github-markdown-complete",
-      "bloodstream": 0.098834,
-      "mdream": 0.348042,
-      "bloodstream --minimal": 0.064042,
-      "mdream minimal": 0.4115
+      "bloodstream": 0.098917,
+      "mdream": 0.350208,
+      "bloodstream --minimal": 0.06425,
+      "mdream minimal": 0.414208
     },
     {
       "fixture": "wikipedia-largest",
-      "bloodstream": 1.633459,
-      "mdream": 5.444958,
-      "bloodstream --minimal": 1.61775,
-      "mdream minimal": 6.6125
+      "bloodstream": 1.632167,
+      "mdream": 5.447625,
+      "bloodstream --minimal": 1.620666,
+      "mdream minimal": 6.609125
     },
     {
       "fixture": "mdn-array",
-      "bloodstream": 0.124375,
-      "mdream": 0.582959,
-      "bloodstream --minimal": 0.103375,
-      "mdream minimal": 0.578542
+      "bloodstream": 0.124333,
+      "mdream": 0.582791,
+      "bloodstream --minimal": 0.103167,
+      "mdream minimal": 0.579084
     },
     {
       "fixture": "react-learn",
-      "bloodstream": 0.088875,
-      "mdream": 0.371375,
-      "bloodstream --minimal": 0.102167,
-      "mdream minimal": 0.577791
+      "bloodstream": 0.089,
+      "mdream": 0.371459,
+      "bloodstream --minimal": 0.102041,
+      "mdream minimal": 0.578834
     },
     {
       "fixture": "vuejs-docs",
-      "bloodstream": 0.048625,
-      "mdream": 0.181292,
-      "bloodstream --minimal": 0.044125,
-      "mdream minimal": 0.213667
+      "bloodstream": 0.048584,
+      "mdream": 0.181125,
+      "bloodstream --minimal": 0.044375,
+      "mdream minimal": 0.214
     },
     {
       "fixture": "nuxt-example",
-      "bloodstream": 0.001125,
-      "mdream": 0.005084,
+      "bloodstream": 0.001166,
+      "mdream": 0.005125,
       "bloodstream --minimal": 0.001167,
-      "mdream minimal": 0.009125
+      "mdream minimal": 0.009166
     },
     {
       "fixture": "wikipedia-medium",
-      "bloodstream": 0.111667,
-      "mdream": 0.362833,
-      "bloodstream --minimal": 0.071541,
-      "mdream minimal": 0.496
+      "bloodstream": 0.112459,
+      "mdream": 0.363208,
+      "bloodstream --minimal": 0.0715,
+      "mdream minimal": 0.496542
     },
     {
       "fixture": "github-docs-large",
-      "bloodstream": 0.079917,
-      "mdream": 0.317417,
-      "bloodstream --minimal": 0.056625,
-      "mdream minimal": 0.489125
+      "bloodstream": 0.079916,
+      "mdream": 0.318416,
+      "bloodstream --minimal": 0.056708,
+      "mdream minimal": 0.488834
     },
     {
       "fixture": "wikipedia-xl",
-      "bloodstream": 1.350292,
-      "mdream": 3.71975,
-      "bloodstream --minimal": 1.251708,
-      "mdream minimal": 4.949417
+      "bloodstream": 1.359959,
+      "mdream": 3.735083,
+      "bloodstream --minimal": 1.252917,
+      "mdream minimal": 4.983667
     }
   ],
   "size": [
     {
       "file": "bloodstream.wasm",
-      "raw": 77263,
-      "gzip": 36313
+      "raw": 78142,
+      "gzip": 36617
     },
     {
       "file": "bloodstream-interact.wasm (loaded on demand)",
@@ -96,65 +96,65 @@
     {
       "file": "bloodstream CLI",
       "raw": 776304,
-      "gzip": 393141
+      "gzip": 392916
     }
   ],
   "cli": [
     {
       "fixture": "wikipedia-small",
-      "bloodstream": 1.8681670000000001,
-      "mdream": 2.303166,
-      "html-to-markdown (Rust)": 9.321417,
-      "html2markdown (Go)": 7.704459,
-      "empty C program": 1.32525
+      "bloodstream": 1.8655410000000001,
+      "mdream": 2.2919590000000003,
+      "html-to-markdown (Rust)": 9.315958,
+      "html2markdown (Go)": 7.498792000000001,
+      "empty C program": 1.3212500000000003
     },
     {
       "fixture": "github-markdown-complete",
-      "bloodstream": 1.8125410000000002,
-      "mdream": 2.362667,
-      "html-to-markdown (Rust)": 13.767667000000001,
-      "html2markdown (Go)": 8.073792,
-      "empty C program": 1.324208
+      "bloodstream": 1.873791,
+      "mdream": 2.3650420000000003,
+      "html-to-markdown (Rust)": 13.769458,
+      "html2markdown (Go)": 8.190291,
+      "empty C program": 1.319625
     },
     {
       "fixture": "wikipedia-largest",
-      "bloodstream": 3.611292,
-      "mdream": 8.472584,
-      "html-to-markdown (Rust)": 143.798958,
-      "html2markdown (Go)": 92.68475000000001,
-      "empty C program": 1.3235000000000001
+      "bloodstream": 3.5772500000000003,
+      "mdream": 8.516958,
+      "html-to-markdown (Rust)": 143.580666,
+      "html2markdown (Go)": 91.922875,
+      "empty C program": 1.340208
     },
     {
       "fixture": "mdn-array",
-      "bloodstream": 1.9023330000000003,
-      "mdream": 2.584667,
-      "html-to-markdown (Rust)": 13.383583000000002,
-      "html2markdown (Go)": 8.814417,
-      "empty C program": 1.3155000000000001
+      "bloodstream": 1.82925,
+      "mdream": 2.576709,
+      "html-to-markdown (Rust)": 13.6755,
+      "html2markdown (Go)": 9.171750000000001,
+      "empty C program": 1.3175420000000002
     },
     {
       "fixture": "react-learn",
-      "bloodstream": 1.8484590000000003,
-      "mdream": 2.353417,
-      "html-to-markdown (Rust)": 13.420833,
-      "html2markdown (Go)": 7.249417,
-      "empty C program": 1.319209
+      "bloodstream": 1.831166,
+      "mdream": 2.391292,
+      "html-to-markdown (Rust)": 13.495959000000001,
+      "html2markdown (Go)": 7.698791000000001,
+      "empty C program": 1.322
     },
     {
       "fixture": "vuejs-docs",
-      "bloodstream": 1.758291,
-      "mdream": 2.04775,
-      "html-to-markdown (Rust)": 8.984917,
-      "html2markdown (Go)": 5.042667000000001,
-      "empty C program": 1.3246250000000002
+      "bloodstream": 1.827375,
+      "mdream": 2.099791,
+      "html-to-markdown (Rust)": 9.469875,
+      "html2markdown (Go)": 5.304042,
+      "empty C program": 1.2988750000000002
     },
     {
       "fixture": "nuxt-example",
-      "bloodstream": 1.6516660000000003,
-      "mdream": 1.709,
-      "html-to-markdown (Rust)": 3.4803750000000004,
-      "html2markdown (Go)": 2.849458,
-      "empty C program": 1.320584
+      "bloodstream": 1.7644590000000002,
+      "mdream": 1.6563750000000002,
+      "html-to-markdown (Rust)": 3.511458,
+      "html2markdown (Go)": 2.8733750000000002,
+      "empty C program": 1.3189590000000002
     }
   ],
   "rss": [
@@ -162,238 +162,238 @@
       "fixture": "wikipedia-small",
       "bloodstream": 2.453125,
       "mdream": 2.34375,
-      "html-to-markdown (Rust)": 12.140625,
-      "html2markdown (Go)": 11.34375
+      "html-to-markdown (Rust)": 12.109375,
+      "html2markdown (Go)": 11.421875
     },
     {
       "fixture": "github-markdown-complete",
       "bloodstream": 2.46875,
       "mdream": 2.359375,
-      "html-to-markdown (Rust)": 14.703125,
-      "html2markdown (Go)": 11.390625
+      "html-to-markdown (Rust)": 14.6875,
+      "html2markdown (Go)": 11.34375
     },
     {
       "fixture": "wikipedia-largest",
-      "bloodstream": 2.59375,
+      "bloodstream": 2.609375,
       "mdream": 2.6875,
-      "html-to-markdown (Rust)": 61.390625,
-      "html2markdown (Go)": 39.15625
+      "html-to-markdown (Rust)": 61.359375,
+      "html2markdown (Go)": 39.84375
     },
     {
       "fixture": "mdn-array",
-      "bloodstream": 2.46875,
-      "mdream": 2.34375,
-      "html-to-markdown (Rust)": 13.984375,
-      "html2markdown (Go)": 11.734375
+      "bloodstream": 2.484375,
+      "mdream": 2.328125,
+      "html-to-markdown (Rust)": 14.015625,
+      "html2markdown (Go)": 11.859375
     },
     {
       "fixture": "react-learn",
-      "bloodstream": 2.421875,
-      "mdream": 2.28125,
-      "html-to-markdown (Rust)": 15.09375,
-      "html2markdown (Go)": 11.203125
+      "bloodstream": 2.4375,
+      "mdream": 2.296875,
+      "html-to-markdown (Rust)": 15.078125,
+      "html2markdown (Go)": 11.390625
     },
     {
       "fixture": "vuejs-docs",
       "bloodstream": 2.375,
       "mdream": 2.21875,
-      "html-to-markdown (Rust)": 12.921875,
+      "html-to-markdown (Rust)": 12.890625,
       "html2markdown (Go)": 8.625
     },
     {
       "fixture": "nuxt-example",
       "bloodstream": 2.125,
       "mdream": 2.125,
-      "html-to-markdown (Rust)": 9,
-      "html2markdown (Go)": 6.640625
+      "html-to-markdown (Rust)": 8.96875,
+      "html2markdown (Go)": 6.78125
     }
   ],
   "stream": [
     {
       "fixture": "wikipedia-small",
-      "bloodstream (WASM)": 0.3214589999988675,
-      "mdream (native addon)": 0.717333000007784,
-      "@mdream/js": 4.64658299999428
+      "bloodstream (WASM)": 0.3392089999979362,
+      "mdream (native addon)": 0.7623330000060378,
+      "@mdream/js": 4.725833000004059
     },
     {
       "fixture": "github-markdown-complete",
-      "bloodstream (WASM)": 0.35962500001187436,
-      "mdream (native addon)": 1.2300410000025295,
-      "@mdream/js": 6.827709000004688
+      "bloodstream (WASM)": 0.3575410000048578,
+      "mdream (native addon)": 1.2466669999994338,
+      "@mdream/js": 6.858458000002429
     },
     {
       "fixture": "wikipedia-largest",
-      "bloodstream (WASM)": 4.247625000003609,
-      "mdream (native addon)": 9.749416000006022,
-      "@mdream/js": 82.53320799999346
+      "bloodstream (WASM)": 4.255332999993698,
+      "mdream (native addon)": 10.007125000003725,
+      "@mdream/js": 82.66341599999578
     },
     {
       "fixture": "mdn-array",
-      "bloodstream (WASM)": 0.3416250000009313,
-      "mdream (native addon)": 1.1446670000004815,
-      "@mdream/js": 7.265708000006271
+      "bloodstream (WASM)": 0.3416670000005979,
+      "mdream (native addon)": 1.1452920000010636,
+      "@mdream/js": 7.317041000002064
     },
     {
       "fixture": "react-learn",
-      "bloodstream (WASM)": 0.2589169999992009,
-      "mdream (native addon)": 0.9310419999965234,
-      "@mdream/js": 6.015665999992052
+      "bloodstream (WASM)": 0.2585419999959413,
+      "mdream (native addon)": 0.931124999988242,
+      "@mdream/js": 6.083916000003228
     },
     {
       "fixture": "vuejs-docs",
-      "bloodstream (WASM)": 0.14170900000317488,
-      "mdream (native addon)": 0.426458999994793,
-      "@mdream/js": 2.834499999997206
+      "bloodstream (WASM)": 0.14187500000116415,
+      "mdream (native addon)": 0.424749999991036,
+      "@mdream/js": 2.837375000002794
     },
     {
       "fixture": "nuxt-example",
-      "bloodstream (WASM)": 0.007749999989755452,
-      "mdream (native addon)": 0.01129199999559205,
-      "@mdream/js": 0.07979099999647588
+      "bloodstream (WASM)": 0.00770800000464078,
+      "mdream (native addon)": 0.010415999990073033,
+      "@mdream/js": 0.08037500000500586
     }
   ],
   "rust": [
     {
       "fixture": "wikipedia-small",
-      "fast_html2md": 1.652417,
-      "html2md-rs": 1.401458,
-      "html_to_markdown": 2.239,
-      "htmd": 2.665583,
-      "mdka": 3.513834,
-      "html2md": 3.563833
+      "fast_html2md": 1.64525,
+      "html2md-rs": 1.380708,
+      "html_to_markdown": 2.172084,
+      "htmd": 2.5805,
+      "mdka": 3.421334,
+      "html2md": 3.558542
     },
     {
       "fixture": "github-markdown-complete",
-      "fast_html2md": 1.421709,
-      "html2md-rs": 1.644458,
-      "html_to_markdown": 3.468292,
-      "htmd": 4.639208,
-      "mdka": 5.134708,
-      "html2md": 5.764709
+      "fast_html2md": 1.424584,
+      "html2md-rs": 1.643959,
+      "html_to_markdown": 3.31175,
+      "htmd": 4.636792,
+      "mdka": 5.145125,
+      "html2md": 5.823292
     },
     {
       "fixture": "wikipedia-largest",
-      "fast_html2md": 19.322,
-      "html2md-rs": 18.471042,
-      "html_to_markdown": 25.793542,
-      "htmd": 31.403833,
-      "mdka": 45.007792,
+      "fast_html2md": 19.406625,
+      "html2md-rs": 18.844209,
+      "html_to_markdown": 26.956959,
+      "htmd": 31.300792,
+      "mdka": 44.474167,
       "html2md": "gave up after 30 s"
     },
     {
       "fixture": "mdn-array",
-      "fast_html2md": 1.705667,
-      "html2md-rs": 1.601959,
-      "html_to_markdown": 2.727125,
-      "htmd": 3.076167,
-      "mdka": 4.25875,
-      "html2md": 3.722417
+      "fast_html2md": 1.757542,
+      "html2md-rs": 1.604083,
+      "html_to_markdown": 2.718458,
+      "htmd": 3.075584,
+      "mdka": 4.242417,
+      "html2md": 3.7605
     },
     {
       "fixture": "react-learn",
-      "fast_html2md": 1.368333,
-      "html2md-rs": 1.752375,
-      "html_to_markdown": 2.594875,
-      "htmd": 2.905417,
-      "mdka": 4.162834,
-      "html2md": 3.568833
+      "fast_html2md": 1.375083,
+      "html2md-rs": 1.748125,
+      "html_to_markdown": 2.675917,
+      "htmd": 2.995458,
+      "mdka": 4.155167,
+      "html2md": 3.553417
     },
     {
       "fixture": "vuejs-docs",
-      "fast_html2md": 0.700917,
-      "html2md-rs": 0.87375,
-      "html_to_markdown": 1.441,
-      "htmd": 1.599167,
-      "mdka": 2.031125,
-      "html2md": 1.920833
+      "fast_html2md": 0.693917,
+      "html2md-rs": 0.873208,
+      "html_to_markdown": 1.417,
+      "htmd": 1.60225,
+      "mdka": 1.991791,
+      "html2md": 1.94525
     },
     {
       "fixture": "nuxt-example",
-      "fast_html2md": 0.0285,
-      "html2md-rs": 0.016583,
-      "html_to_markdown": 0.028584,
-      "htmd": 0.041083,
-      "mdka": 0.053416,
-      "html2md": 0.048333
+      "fast_html2md": 0.028375,
+      "html2md-rs": 0.0165,
+      "html_to_markdown": 0.028375,
+      "htmd": 0.040459,
+      "mdka": 0.052208,
+      "html2md": 0.047292
     }
   ],
   "js": [
     {
       "fixture": "wikipedia-small",
-      "bloodstream (WASM)": 0.3230000000039581,
-      "mdream (WASM)": 0.7848340000055032,
-      "mdream (native addon)": 0.7170419999965816,
-      "@mdream/js": 3.8300000000017462,
-      "html-to-markdown (native addon)": 7.387249999999767,
-      "turndown + GFM": 12.920500000000175,
-      "node-html-markdown": 14.021417000003566,
-      "rehype-remark": 35.869542000000365
+      "bloodstream (WASM)": 0.31375000000116415,
+      "mdream (WASM)": 0.7868749999979627,
+      "mdream (native addon)": 0.7085409999999683,
+      "@mdream/js": 3.8804999999993015,
+      "html-to-markdown (native addon)": 7.458208000003651,
+      "turndown + GFM": 13.206084000004921,
+      "node-html-markdown": 14.030834000004688,
+      "rehype-remark": 36.19729200000438
     },
     {
       "fixture": "github-markdown-complete",
-      "bloodstream (WASM)": 0.275166999999783,
-      "mdream (WASM)": 1.0692909999997937,
-      "mdream (native addon)": 1.1942909999997937,
-      "@mdream/js": 5.870958999999857,
-      "html-to-markdown (native addon)": 13.204458000000159,
-      "turndown + GFM": 16.228374999998778,
-      "node-html-markdown": 17.781957999999577,
-      "rehype-remark": 46.99799999999959
+      "bloodstream (WASM)": 0.2784590000010212,
+      "mdream (WASM)": 1.0679589999999735,
+      "mdream (native addon)": 1.1885000000038417,
+      "@mdream/js": 5.900667000001704,
+      "html-to-markdown (native addon)": 13.33312499999738,
+      "turndown + GFM": 16.524875000002794,
+      "node-html-markdown": 17.791416000000027,
+      "rehype-remark": 47.096666000004916
     },
     {
       "fixture": "wikipedia-largest",
-      "bloodstream (WASM)": 3.98662499999773,
-      "mdream (WASM)": 11.013166999997338,
-      "mdream (native addon)": 9.683375000000524,
-      "@mdream/js": 75.00170799999614,
-      "html-to-markdown (native addon)": 153.91495900000155,
-      "turndown + GFM": 278.432249999998,
-      "node-html-markdown": 12949.431832999995,
-      "rehype-remark": 858.0057499999966
+      "bloodstream (WASM)": 3.9873330000045826,
+      "mdream (WASM)": 11.229124999998021,
+      "mdream (native addon)": 9.681375000000116,
+      "@mdream/js": 75.07949999999255,
+      "html-to-markdown (native addon)": 154.66679200000362,
+      "turndown + GFM": 283.40037499999744,
+      "node-html-markdown": 14468.023291999998,
+      "rehype-remark": 952.3057499999995
     },
     {
       "fixture": "mdn-array",
-      "bloodstream (WASM)": 0.3266250000015134,
-      "mdream (WASM)": 1.2047920000040904,
-      "mdream (native addon)": 1.0962080000026617,
-      "@mdream/js": 6.36141700000735,
-      "html-to-markdown (native addon)": 7.925457999997889,
-      "turndown + GFM": 16.20875000000524,
-      "node-html-markdown": 39.31974999999511,
-      "rehype-remark": 53.309957999998005
+      "bloodstream (WASM)": 0.3281669999996666,
+      "mdream (WASM)": 1.1954169999953592,
+      "mdream (native addon)": 1.0995419999962905,
+      "@mdream/js": 6.509209000010742,
+      "html-to-markdown (native addon)": 8.09179099999892,
+      "turndown + GFM": 16.09970800000883,
+      "node-html-markdown": 40.830958999998984,
+      "rehype-remark": 53.78216699999757
     },
     {
       "fixture": "react-learn",
-      "bloodstream (WASM)": 0.2152090000017779,
-      "mdream (WASM)": 0.8941670000058366,
-      "mdream (native addon)": 0.89208299999882,
-      "@mdream/js": 5.305791000006138,
-      "html-to-markdown (native addon)": 12.966749999992317,
-      "turndown + GFM": 19.174417000001995,
-      "node-html-markdown": 11.387374999991152,
-      "rehype-remark": 42.965500000005704
+      "bloodstream (WASM)": 0.21545899999910034,
+      "mdream (WASM)": 0.8957499999960419,
+      "mdream (native addon)": 0.8908749999973224,
+      "@mdream/js": 5.336291999992682,
+      "html-to-markdown (native addon)": 13.06104200000118,
+      "turndown + GFM": 19.65516700000444,
+      "node-html-markdown": 11.977958000003127,
+      "rehype-remark": 45.23704199999338
     },
     {
       "fixture": "vuejs-docs",
-      "bloodstream (WASM)": 0.12608299999556039,
-      "mdream (WASM)": 0.42104199998721015,
-      "mdream (native addon)": 0.4162500000093132,
-      "@mdream/js": 2.6292079999984708,
-      "html-to-markdown (native addon)": 6.39741600000707,
-      "turndown + GFM": 9.38008400000399,
-      "node-html-markdown": 3.7782920000026934,
-      "rehype-remark": 25.584875000000466
+      "bloodstream (WASM)": 0.13333300000522286,
+      "mdream (WASM)": 0.4323750000039581,
+      "mdream (native addon)": 0.4309999999968568,
+      "@mdream/js": 2.553458000009414,
+      "html-to-markdown (native addon)": 6.520333999986178,
+      "turndown + GFM": 9.42324999999255,
+      "node-html-markdown": 3.8498749999998836,
+      "rehype-remark": 25.725666999991518
     },
     {
       "fixture": "nuxt-example",
-      "bloodstream (WASM)": 0.005541999998968095,
-      "mdream (WASM)": 0.015333000003010966,
-      "mdream (native addon)": 0.007499999992433004,
-      "@mdream/js": 0.08250000000407454,
-      "html-to-markdown (native addon)": 0.03795899999386165,
-      "turndown + GFM": 0.1668749999953434,
-      "node-html-markdown": 0.04995799998869188,
-      "rehype-remark": 0.5938329999917187
+      "bloodstream (WASM)": 0.005583000005572103,
+      "mdream (WASM)": 0.015457999994396232,
+      "mdream (native addon)": 0.007542000006651506,
+      "@mdream/js": 0.11800000000221189,
+      "html-to-markdown (native addon)": 0.03929100000823382,
+      "turndown + GFM": 0.16966699999466073,
+      "node-html-markdown": 0.05008300000918098,
+      "rehype-remark": 0.5884169999917503
     }
   ],
   "tokens": [
@@ -402,6 +402,7 @@
       "html": 47332,
       "bloodstream": 14428,
       "bloodstream --minimal": 4108,
+      "bloodstream --minimal --no-links": 2473,
       "mdream": 14486,
       "mdream minimal": 12255,
       "turndown + GFM": 20965,
@@ -412,6 +413,7 @@
       "html": 117324,
       "bloodstream": 9813,
       "bloodstream --minimal": 6027,
+      "bloodstream --minimal --no-links": 5119,
       "mdream": 9783,
       "mdream minimal": 6152,
       "turndown + GFM": 70954,
@@ -422,6 +424,7 @@
       "html": 611333,
       "bloodstream": 355861,
       "bloodstream --minimal": 297677,
+      "bloodstream --minimal --no-links": 158862,
       "mdream": 353573,
       "mdream minimal": 340573,
       "turndown + GFM": 488086,
@@ -432,6 +435,7 @@
       "html": 64855,
       "bloodstream": 20353,
       "bloodstream --minimal": 15572,
+      "bloodstream --minimal --no-links": 10619,
       "mdream": 22714,
       "mdream minimal": 16775,
       "turndown + GFM": 20770,
@@ -442,6 +446,7 @@
       "html": 93308,
       "bloodstream": 5911,
       "bloodstream --minimal": 4258,
+      "bloodstream --minimal --no-links": 3622,
       "mdream": 6341,
       "mdream minimal": 4436,
       "turndown + GFM": 19414,
@@ -452,6 +457,7 @@
       "html": 43239,
       "bloodstream": 4393,
       "bloodstream --minimal": 2728,
+      "bloodstream --minimal --no-links": 2014,
       "mdream": 4619,
       "mdream minimal": 2797,
       "turndown + GFM": 11905,
@@ -462,6 +468,7 @@
       "html": 946,
       "bloodstream": 288,
       "bloodstream --minimal": 288,
+      "bloodstream --minimal --no-links": 288,
       "mdream": 288,
       "mdream minimal": 334,
       "turndown + GFM": 516,

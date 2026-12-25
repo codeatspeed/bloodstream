@@ -21,7 +21,7 @@ export interface Set { name: string; say: string; bars: Bar[][] }
 
 const names: Record<string, string> = {
   "bloodstream (WASM)": "bloodstream", "mdream (WASM)": "mdream, WASM", "mdream (native addon)": "mdream, native addon",
-  "html-to-markdown (native addon)": "html-to-markdown, native addon", "turndown + GFM": "turndown", "bloodstream --minimal": "bloodstream", "mdream minimal": "mdream",
+  "html-to-markdown (native addon)": "html-to-markdown, native addon", "turndown + GFM": "turndown", "bloodstream --minimal": "bloodstream", "bloodstream --minimal --no-links": "bloodstream, no links", "mdream minimal": "mdream",
 };
 function set(name: string, say: string, get: (page: string) => Row, show: (x: number, row: Row) => { text: string; note?: string }): Set {
   return {
@@ -49,7 +49,7 @@ export const sets: Set[] = [
   set("Command line", "The whole program from start to exit, with the page on stdin. Starting an empty C program takes 1.3 ms of this.", (p) => only("cli", ["bloodstream", "mdream", "html-to-markdown (Rust)", "html2markdown (Go)"])(p), time),
   set("Memory", "The most memory the command line program uses. mdream uses slightly less on most pages.", (p) => row("rss", p), (x) => ({ text: `${x.toFixed(1)} MiB` })),
   set("Tokens", "Size of the Markdown in o200k_base tokens, with everything visible kept.", (p) => saved(p, ["bloodstream", "mdream", "turndown + GFM", "node-html-markdown"]), (x) => ({ text: x.toLocaleString("en-US") })),
-  set("Tokens, minimal", "The same with the option each has for language models. Of the pages here, this drops the most on Wikipedia, whose menus bloodstream knows.", (p) => saved(p, ["bloodstream --minimal", "mdream minimal"]), (x) => ({ text: x.toLocaleString("en-US") })),
+  set("Tokens, minimal", "The same with the option each has for language models. bloodstream drops the most on Wikipedia, whose menus it knows. Its no-links option also leaves out every address, and mdream has nothing like it.", (p) => saved(p, ["bloodstream --minimal", "bloodstream --minimal --no-links", "mdream minimal"]), (x) => ({ text: x.toLocaleString("en-US") })),
 ];
 // How much of the HTML's tokens are gone.
 for (const s of sets.filter((s) => s.name.startsWith("Tokens"))) {

@@ -5,11 +5,85 @@
 
 ⚠️ Built in pre-alpha Blood. Single-pass, zero-dependency HTML-to-Markdown engine.
 
-Converts HTML to GitHub Flavored Markdown for LLM and documentation pipelines. It scans the bytes
-once, builds no DOM, and streams, so memory stays flat however large the page is. The same engine is
-a native CLI and a 77 KB WASM module.
+**As WASM, bloodstream converts HTML 1.3 to 4.2 times as fast from Node as mdream does as a native
+Rust addon, on all seven of mdream’s own test pages.**
+[Run the comparison in your browser](https://codeatspeed.github.io/bloodstream/benchmarks/#live).
 
-[Guide](docs/guide.md) · [How it works](docs/how-it-works.md) · [Benchmarks](BENCHMARKS.md)
+It turns web pages into GitHub Flavored Markdown for language models and docs. It reads the bytes once,
+builds no DOM, and streams. The same engine is a command line program, a 78 KB WASM module and a
+TypeScript package.
+
+[Guide](docs/guide.md) · [Playground](https://codeatspeed.github.io/bloodstream/playground/) ·
+[How it works](docs/how-it-works.md) · [Benchmarks](BENCHMARKS.md)
+
+## Use
+
+The package is not on npm yet. Until it is, [build it from source](#build).
+
+**Node.js, Bun, Deno**
+
+```js
+import { htmlToMarkdown } from 'bloodstream'
+
+const url = 'https://example.com/'
+const html = await (await fetch(url)).text()
+console.log(htmlToMarkdown(html, { minimal: true, origin: url }))
+```
+
+**Cloudflare Workers**, or anything else that streams
+
+```js
+import { streamHtmlToMarkdown } from 'bloodstream'
+
+const page = await fetch('https://example.com/')
+const markdown = streamHtmlToMarkdown(page.body, { minimal: true }).pipeThrough(new TextEncoderStream())
+return new Response(markdown, { headers: { 'content-type': 'text/markdown; charset=utf-8' } })
+```
+
+**Vite**: Markdown from the dev server, and `.md` files with `llms.txt` in the build
+
+```js
+import bloodstream from 'bloodstream/vite'
+
+export default { plugins: [bloodstream({ minimal: true, siteUrl: 'https://example.com/' })] }
+```
+
+**Hono**: Markdown for clients that ask for it. The guide has
+[Next.js and Nuxt](docs/guide.md#serve-markdown-from-your-site).
+
+```js
+import { createMarkdownMiddleware } from 'bloodstream/middleware'
+
+app.use(createMarkdownMiddleware({ minimal: true }))
+```
+
+**Playwright**: what an agent can click, with selectors
+
+```js
+import { interact } from 'bloodstream'
+
+const { elements, text } = await interact(await page.content())
+await page.click(elements[0].selector)
+```
+
+**GitHub Actions**: your built site as Markdown
+
+```yaml
+- uses: codeatspeed/bloodstream@main
+  with:
+    input-dir: dist
+    site-url: https://example.com/
+```
+
+**Command line**
+
+```sh
+curl -s https://example.com | npx bloodstream --minimal
+npx bloodstream page.html --split 800
+npx bloodstream crawl https://example.com/docs/ --out docs
+```
+
+Coding agents can read [SKILL.md](SKILL.md).
 
 ## Benchmarks
 
@@ -17,59 +91,36 @@ Measured on an Apple M2, on the test pages mdream uses for its own benchmarks. M
 better. [BENCHMARKS.md](BENCHMARKS.md) has all pages, eleven other converters, the method and the
 missed targets.
 
-| Page | Conversion: bloodstream | mdream 2.3.0 | CLI with startup: bloodstream | mdream 2.3.0 |
+| Page | From Node: bloodstream, WASM | mdream 2.3.0, native addon | Conversion alone, native: bloodstream | mdream |
 | --- | --- | --- | --- | --- |
-| Wikipedia, 166 KB | **0.097** | 0.33 | **1.87** | 2.30 |
-| GitHub Docs, 430 KB | **0.099** | 0.35 | **1.81** | 2.36 |
-| Wikipedia, 1.8 MB | **1.63** | 5.45 | **3.61** | 8.47 |
+| Wikipedia, 166 KB | **0.31** | 0.71 | **0.099** | 0.33 |
+| GitHub Docs, 430 KB | **0.28** | 1.19 | **0.099** | 0.35 |
+| Wikipedia, 1.8 MB | **3.99** | 9.68 | **1.63** | 5.45 |
 
 | | bloodstream | mdream 2.3.0 |
 | --- | --- | --- |
 | `o200k_base` tokens saved, minimal mode | **51.3–95.4 %** | 44.3–95.2 % |
-| WASM, raw / gzip | **77.3 / 36.3 KB** | 292.8 / 129.2 KB (edge), 235.3 / 103.5 KB (markdown-only) |
-| CLI peak memory | 2.1–2.6 MiB | **2.1–2.7 MiB** |
+| The same with `--no-links` | 69.6–96.1 % | |
+| WASM, raw / gzip | **78.1 / 36.6 KB** | 292.8 / 129.2 KB (edge), 235.3 / 103.5 KB (markdown-only) |
+| CLI peak memory | 2.1–2.6 MiB | 2.1–2.7 MiB |
 
 ## Build
 
-Needs [Blood](https://github.com/anomalyco/blood) 0.0.22. The WASM modules also need LLVM with `wasm-ld`,
-and `wasm-opt`; on macOS, `brew install llvm lld binaryen`.
+`sh scripts/native.sh` builds the command line program and needs only
+[Blood](https://github.com/anomalyco/blood) 0.0.22. Everything else also needs Node.js and LLVM with
+`wasm-ld` and `wasm-opt`; on macOS, `brew install llvm lld binaryen`.
 
 ```sh
-sh scripts/build.sh     # dist/bloodstream, dist/*.wasm, npm/wasm/
-blood test
+sh scripts/build.sh                           # dist/ and the npm package in npm/
+blood test                                    # the engine
+cd test/parity && npm install && npm test     # the package, as npm would install it
 ```
 
-Nothing is published yet, and only the macOS arm64 binary has been built. Elsewhere, use the WASM
-build. macOS x64 is blocked by a [compiler bug](REPRO.md).
+The program is built and tested for macOS (Apple silicon), Linux (x64 and arm64) and Windows (x64). The
+package uses WASM everywhere else. macOS on Intel is blocked by a [compiler bug](REPRO.md).
 
-## Use
-
-```sh
-curl -s https://example.com | bloodstream --minimal
-bloodstream page.html --frontmatter --origin https://example.com/docs/
-bloodstream page.html --minimal --exclude '.ad, #comments, [data-promo]' --include 'nav#toc'
-bloodstream page.html --split 800
-bloodstream page.html --mode interact
-bloodstream page.html --json
-bloodstream llms ./site --origin https://example.com
-```
-
-```js
-import { htmlToMarkdown, StreamConverter, interact } from './dist/bloodstream.js'
-
-htmlToMarkdown('<h1>Hello</h1>', { minimal: true, origin: 'https://example.com/', exclude: '.ad' })
-```
-
-The [guide](docs/guide.md) explains every option and the [limits](docs/guide.md#limits).
-
-## Website
-
-`site/` is the website, built with Astro. It reads its numbers from `bench/out/results.json` and its
-text from `docs/` and `BENCHMARKS.md`.
-
-```sh
-cd site && npm install && npm run dev
-```
+The website in `site/` is built with Astro. It reads its numbers from `bench/out/results.json` and its
+text from `docs/` and `BENCHMARKS.md`: `cd site && npm install && npm run dev`.
 
 ## License
 

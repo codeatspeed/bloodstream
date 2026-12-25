@@ -10,10 +10,18 @@ const args = process.argv.slice(2)
 const name = process.platform === 'win32' ? 'bloodstream.exe' : 'bloodstream'
 const native = fileURLToPath(new URL(`../native/${process.platform}-${process.arch}/${name}`, import.meta.url))
 
+/** On Linux it needs glibc 2.34. An older one ends the program with status 1, as a real error does. */
+function runs() {
+  if (process.platform !== 'linux') return true
+  process.report.excludeNetwork = true
+  const [major, minor] = (process.report.getReport().header.glibcVersionRuntime ?? '0.0').split('.').map(Number)
+  return major > 2 || (major === 2 && minor >= 34)
+}
+
 let done = false
-if (args[0] !== 'crawl' && !process.env.BLOODSTREAM_WASM && existsSync(native)) {
+if (args[0] !== 'crawl' && !process.env.BLOODSTREAM_WASM && existsSync(native) && runs()) {
   const { status, signal, error } = spawnSync(native, args, { stdio: 'inherit' })
-  // It may be there and still not start, for instance on an older system.
+  // It may be there and still not start, for instance on an older processor.
   if (!error && signal !== 'SIGILL' && status !== 126 && status !== 127) {
     process.exitCode = signal ? 128 + constants.signals[signal] : status
     done = true

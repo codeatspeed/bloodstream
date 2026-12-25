@@ -199,6 +199,7 @@ const sections = {
         html: count(html),
         bloodstream: count(run(BS, [file])),
         'bloodstream --minimal': count(run(BS, ['--minimal', file])),
+        'bloodstream --minimal --no-links': count(run(BS, ['--minimal', '--no-links', file])),
         mdream: count(mdreamNative.htmlToMarkdown(html)),
         'mdream minimal': count(mdreamNative.htmlToMarkdown(html, { minimal: true })),
         'turndown + GFM': count(turndown.turndown(html)),

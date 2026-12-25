@@ -1,3 +1,31 @@
+var __defProp = Object.defineProperty;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __esm = (fn, res, err) => function __init() {
+  if (err) throw err[0];
+  try {
+    return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+  } catch (e) {
+    throw err = [e], e;
+  }
+};
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+
+// wasm:bloodstream-interact
+var bloodstream_interact_exports = {};
+__export(bloodstream_interact_exports, {
+  default: () => bloodstream_interact_default
+});
+import { readFileSync as readFileSync2 } from "node:fs";
+var bloodstream_interact_default;
+var init_bloodstream_interact = __esm({
+  "wasm:bloodstream-interact"() {
+    bloodstream_interact_default = readFileSync2(new URL("../bloodstream-interact.wasm", import.meta.url), "base64");
+  }
+});
+
 // src/action.ts
 import { appendFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -6,8 +34,9 @@ import { resolve } from "node:path";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-// src/node.ts
+// wasm:bloodstream
 import { readFileSync } from "node:fs";
+var bloodstream_default = readFileSync(new URL("../bloodstream.wasm", import.meta.url), "base64");
 
 // src/engine.ts
 var MINIMAL = 1;
@@ -122,8 +151,11 @@ ${markdown.startsWith("# ") ? "" : `# ${title}
 }
 
 // src/node.ts
-var file = (name) => new WebAssembly.Module(readFileSync(new URL("../" + name, import.meta.url)));
-setLoaders({ core: () => file("bloodstream.wasm"), interact: () => file("bloodstream-interact.wasm") });
+var bytes = (base64) => new Uint8Array(Buffer.from(base64, "base64"));
+setLoaders({
+  core: () => new WebAssembly.Module(bytes(bloodstream_default)),
+  interact: () => Promise.resolve().then(() => (init_bloodstream_interact(), bloodstream_interact_exports)).then((module) => bytes(module.default))
+});
 
 // src/directory.ts
 var HTML = /\.html?$/i;
@@ -144,9 +176,9 @@ async function convertDirectory(dir, options = {}, relative = false) {
     await mkdir(dirname(join(outDir, path)), { recursive: true });
     await writeFile(join(outDir, path), text);
   };
-  for (const file2 of (await htmlFiles(dir)).sort(order)) {
-    const page = convert(await readFile(join(dir, file2)), { ...rest, origin: base ? base + file2 : void 0 });
-    const path = file2.replace(HTML, "") + ".md";
+  for (const file of (await htmlFiles(dir)).sort(order)) {
+    const page = convert(await readFile(join(dir, file)), { ...rest, origin: base ? base + file : void 0 });
+    const path = file.replace(HTML, "") + ".md";
     await write(path, (frontmatter ? page.frontmatter : "") + page.markdown);
     pages.push({ url: path, markdown: page.markdown, title: page.title || page.og.title || heading(page.markdown) || path, description: page.description || page.og.description });
   }

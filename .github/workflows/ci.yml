@@ -50,11 +50,15 @@ jobs:
           sha256sum --ignore-missing -c SHA256SUMS.txt
           7z x -y -oblood "blood-$BLOOD-windows-x86_64.zip" > /dev/null
           cygpath -w "$(dirname "$(find "$PWD/blood" -name blood.exe | head -1)")" >> "$GITHUB_PATH"
-      - name: Install llvm-profdata
+      - name: Install Clang 18, which Ubuntu 22.04 does not have
         if: runner.os == 'Linux'
         run: |
+          sudo curl -fsSL -o /etc/apt/trusted.gpg.d/llvm.asc https://apt.llvm.org/llvm-snapshot.gpg.key
+          echo "deb https://apt.llvm.org/jammy/ llvm-toolchain-jammy-18 main" | sudo tee /etc/apt/sources.list.d/llvm.list
           sudo apt-get update -qq
-          sudo apt-get install -y -qq llvm-15 > /dev/null
+          sudo apt-get install -y -qq clang-18 lld-18 llvm-18 > /dev/null
+          echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+          echo BLOOD_CC=/usr/lib/llvm-18/bin/clang >> "$GITHUB_ENV"
       - run: blood test
       - run: sh scripts/native.sh
       - name: Is it the program we think it is?
@@ -88,7 +92,6 @@ jobs:
           sh "$RUNNER_TEMP/install.sh" --version "$BLOOD"
       - name: Build the WASM modules and the JavaScript
         run: |
-          rm -f dist/bloodstream
           sh scripts/wasm.sh
           npm --prefix npm ci
           node npm/build.mjs --no-native

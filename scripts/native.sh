@@ -9,8 +9,8 @@ RAW=$(mktemp -d)
 trap 'rm -r "$RAW"' EXIT
 case "$(uname)" in
   Darwin) PROFDATA="xcrun llvm-profdata"; OUT=dist/bloodstream ;;
-  Linux) PROFDATA=$(ls /usr/bin/llvm-profdata* 2>/dev/null | tail -1); PROFDATA=${PROFDATA:-llvm-profdata}; OUT=dist/bloodstream ;;
-  *) PROFDATA=none; OUT=dist/bloodstream.exe ;;
+  Linux) PROFDATA=llvm-profdata; OUT=dist/bloodstream ;;
+  *) PROFDATA=llvm-profdata; OUT=dist/bloodstream.exe ;;
 esac
 
 # Profile-guided when llvm-profdata is there: build with counters, convert some pages, build again.

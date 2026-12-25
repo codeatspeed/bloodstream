@@ -1,0 +1,17 @@
+{
+  "iters": 50,
+  "warmup": 8,
+  "bloodstream_native_median_ns": {
+    "wikipedia-medium": 816488,
+    "github-docs-large": 808514,
+    "wikipedia-xl": 9715032
+  },
+  "mdream_native_median_ns": {
+    "wikipedia-medium": 668394,
+    "github-docs-large": 597458,
+    "wikipedia-xl": 6206351
+  },
+  "mdream_install": "cargo +stable install mdream --locked --version 2.3.0",
+  "mdream_rustc": "1.101.0",
+  "mdream_cli_bytes": 1019960
+}

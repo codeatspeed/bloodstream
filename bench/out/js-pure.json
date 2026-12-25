@@ -2,26 +2,26 @@
   "fixtures": {
     "wikipedia-medium": {
       "bytes": 208014,
-      "mdream_napi_ms": 1.1430609999999888,
-      "bloodstream_wasm_ms": 2.009689000000037,
-      "turndown_ms": 28.788755000000037,
-      "node_html_markdown_ms": 38.68057900000031,
+      "mdream_napi_ms": 1.268732,
+      "bloodstream_wasm_ms": 2.206921999999963,
+      "turndown_ms": 28.946922000000086,
+      "node_html_markdown_ms": 35.77430400000003,
       "nhm_iters": 50
     },
     "github-docs-large": {
       "bytes": 402381,
-      "mdream_napi_ms": 1.1760129999993296,
-      "bloodstream_wasm_ms": 2.1142820000004576,
-      "turndown_ms": 27.067552000000433,
-      "node_html_markdown_ms": 35.55597800000032,
+      "mdream_napi_ms": 1.1962119999998322,
+      "bloodstream_wasm_ms": 2.127918999999565,
+      "turndown_ms": 28.186792999999852,
+      "node_html_markdown_ms": 38.9662959999996,
       "nhm_iters": 50
     },
     "wikipedia-xl": {
       "bytes": 2456193,
-      "mdream_napi_ms": 11.225680999999895,
-      "bloodstream_wasm_ms": 22.880056999998487,
-      "turndown_ms": 411.8571019999981,
-      "node_html_markdown_ms": 10969.571762,
+      "mdream_napi_ms": 11.261374000001524,
+      "bloodstream_wasm_ms": 23.699596000000383,
+      "turndown_ms": 392.24287000000004,
+      "node_html_markdown_ms": 10927.008061000008,
       "nhm_iters": 5
     }
   },

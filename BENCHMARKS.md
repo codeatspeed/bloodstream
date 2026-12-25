@@ -9,7 +9,8 @@ Every number below was measured on this VM. Nothing is copied from mdream’s pu
 - OS: Linux cursor 6.12.120+ x86_64
 - Blood: 0.0.22 (`#22a8a91f`)
 - Node: v22.24.0
-- mdream: 2.3.0 with `@mdream/rust-linux-x64-gnu` 2.3.0
+- mdream native CLI: 2.3.0, installed with `cargo +stable install mdream --locked --version 2.3.0` using rustc 1.101.0 (crate MSRV 1.95; the VM default rustc 1.83 cannot build it)
+- mdream NAPI: 2.3.0 with `@mdream/rust-linux-x64-gnu` 2.3.0
 - turndown: 7.2.2 + turndown-plugin-gfm 1.0.2
 - node-html-markdown: 2.0.0
 - Tokenizer: `gpt-tokenizer` `o200k_base`
@@ -28,35 +29,35 @@ These are the same URLs mdream uses. Live page sizes differ from the historical 
 
 ## Pure conversion speed
 
-Median of 50 runs after warmup. Bloodstream native uses `bloodstream --pure-bench` (`std.perf.now_ns`). JS/NAPI engines use `performance.now()`.
+Median of 50 runs after warmup. Bloodstream native uses `bloodstream --pure-bench` (`std.perf.now_ns`). mdream native uses `bench/mdream-pure` (`Instant`, default `HtmlToMarkdownOptions`). JS/NAPI engines use `performance.now()`.
 
-| Fixture | Bloodstream native | mdream NAPI | Bloodstream WASM | turndown+GFM | node-html-markdown |
-|---|---|---|---|---|---|
-| wikipedia-medium (208014 B) | **0.885 ms** | 1.143 ms | 2.010 ms | 28.789 ms | 38.681 ms |
-| github-docs-large (402381 B) | **0.912 ms** | 1.176 ms | 2.114 ms | 27.068 ms | 35.556 ms |
-| wikipedia-xl (2456193 B) | **9.758 ms** | 11.226 ms | 22.880 ms | 411.857 ms | 10969.572 ms (5 iters) |
+| Fixture | Bloodstream native | mdream native | mdream NAPI | Bloodstream WASM | turndown+GFM | node-html-markdown |
+|---|---|---|---|---|---|---|
+| wikipedia-medium (208014 B) | 0.816 ms | **0.668 ms** | 1.269 ms | 2.207 ms | 28.947 ms | 35.774 ms |
+| github-docs-large (402381 B) | 0.809 ms | **0.597 ms** | 1.196 ms | 2.128 ms | 28.187 ms | 38.966 ms |
+| wikipedia-xl (2456193 B) | 9.715 ms | **6.206 ms** | 11.261 ms | 23.700 ms | 392.243 ms | 10927.008 ms (5 iters) |
 
 node-html-markdown on the XL fixture used 5 timed iterations because each conversion took about 11 seconds.
 
 ## CLI end-to-end speed
 
-`hyperfine --warmup 5 --min-runs 50`, command `cat FIXTURE | TOOL > /dev/null`. Includes process startup. Medians from `bench/out/cli-*.json`.
+`hyperfine --warmup 5 --min-runs 50`, command `cat FIXTURE | TOOL > /dev/null`. Includes process startup. Medians from `bench/out/cli-*.json`. mdream is the native Rust binary at `/usr/local/cargo/bin/mdream`.
 
-| Fixture | Bloodstream CLI | mdream CLI (`npx`/`bin/mdream.mjs`) |
+| Fixture | Bloodstream CLI | mdream native CLI |
 |---|---|---|
-| wikipedia-medium | **2.271 ms** | 41.620 ms |
-| github-docs-large | **2.477 ms** | 43.753 ms |
-| wikipedia-xl | **14.866 ms** | 62.448 ms |
+| wikipedia-medium | 2.164 ms | **1.888 ms** |
+| github-docs-large | 2.420 ms | **1.951 ms** |
+| wikipedia-xl | 14.732 ms | **9.156 ms** |
 
-The installed mdream CLI is the Node launcher, not a standalone Rust executable. No separate native `mdream` binary was published in the npm package.
+The native mdream CLI reads stdin only and has no `--minimal` / `--preset` flag.
 
 ## Token efficiency (`o200k_base`)
 
-| Fixture | Raw HTML | Bloodstream `--minimal` | mdream `{minimal:true}` | turndown | node-html-markdown |
-|---|---|---|---|---|---|
-| wikipedia-medium | 63617 | **10198** (−84.0%) | 13598 (−78.6%) | 25352 | 17298 |
-| github-docs-large | 125248 | 6387 (−94.9%) | **6170** (−95.1%) | 79942 | 9947 |
-| wikipedia-xl | 813660 | **136182** (−83.3%) | 156353 (−80.8%) | 201217 | 189409 |
+| Fixture | Raw HTML | Bloodstream `--minimal` | mdream NAPI `{minimal:true}` | mdream native CLI (default) | turndown | node-html-markdown |
+|---|---|---|---|---|---|---|
+| wikipedia-medium | 63617 | **10198** (−84.0%) | 13598 (−78.6%) | 15927 (−75.0%) | 25352 | 17298 |
+| github-docs-large | 125248 | 6387 (−94.9%) | **6170** (−95.1%) | 9976 (−92.0%) | 79942 | 9947 |
+| wikipedia-xl | 813660 | **136182** (−83.3%) | 156353 (−80.8%) | 173179 (−78.7%) | 201217 | 189409 |
 
 Spot checks found article body text still present after `--minimal` (`Order (taxonomy)`, GitHub heading/docs prose, `Elon Musk` / Tesla / SpaceX). Wikipedia chrome such as login and language links is only partly stripped.
 
@@ -65,32 +66,39 @@ Spot checks found article body text still present after `--minimal` (`Order (tax
 | Artifact | Raw bytes | gzip bytes |
 |---|---|---|
 | `dist/bloodstream` (stripped release) | 827456 | — |
+| native `mdream` 2.3.0 CLI (`cargo install`) | 1019960 | — |
 | `dist/bloodstream.wasm` | 121385 | 46291 |
 | mdream `wasm/mdream_edge_bg.wasm` | 292813 | 129395 |
 | mdream `wasm-bundler/mdream_markdown_bg.wasm` | 235323 | 104121 |
 
 Peak RSS from `/proc/<pid>/status` `VmHWM` during one CLI conversion:
 
-| Fixture | Bloodstream | mdream CLI |
+| Fixture | Bloodstream | mdream native CLI |
 |---|---|---|
-| wikipedia-medium | 2956 KB | 51744 KB |
-| github-docs-large | 3320 KB | 51820 KB |
-| wikipedia-xl | 8008 KB | 53540 KB |
+| wikipedia-medium | 2952 KB | **2600 KB** |
+| github-docs-large | 3324 KB | **2572 KB** |
+| wikipedia-xl | 8032 KB | **2612 KB** |
 
 ## Reproduction
 
 ```sh
 # toolchain
-export PATH="$HOME/.blood/bin:$PATH"
+export PATH="$HOME/.blood/bin:$HOME/.cargo/bin:/usr/local/cargo/bin:$PATH"
+rustup toolchain install stable
+cargo +stable install mdream --locked --version 2.3.0
 sh scripts/build.sh
 
 # fixtures already saved under bench/fixtures/
 cd bench && npm install && npm install @mdream/rust-linux-x64-gnu@2.3.0
-cd ..
+cd bench/mdream-pure && cargo +stable build --release && cd ../..
 
 dist/bloodstream --pure-bench bench/fixtures/wikipedia-medium.html 50
 dist/bloodstream --pure-bench bench/fixtures/github-docs-large.html 50
 dist/bloodstream --pure-bench bench/fixtures/wikipedia-xl.html 50
+
+bench/mdream-pure/target/release/mdream-pure bench/fixtures/wikipedia-medium.html 50
+bench/mdream-pure/target/release/mdream-pure bench/fixtures/github-docs-large.html 50
+bench/mdream-pure/target/release/mdream-pure bench/fixtures/wikipedia-xl.html 50
 
 node bench/run.mjs
 node bench/tokens.mjs

@@ -10,4 +10,6 @@ bench/node_modules/
 bench/package-lock.json
 npm/node_modules/
 bench/out/*.log
+bench/mdream-pure/target/
+bench/mdream-pure/Cargo.lock
 dist/bloodstream.raw.wasm

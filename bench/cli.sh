@@ -5,8 +5,12 @@ ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 OUT="$ROOT/bench/out"
 mkdir -p "$OUT"
 BS="$ROOT/dist/bloodstream"
-MD="$ROOT/bench/node_modules/.bin/mdream"
+MD="${MDREAM_BIN:-$(command -v mdream)}"
 HF=$(command -v hyperfine)
+if [ -z "$MD" ] || [ ! -x "$MD" ]; then
+  echo "native mdream binary not found; install with: cargo +stable install mdream --locked --version 2.3.0" >&2
+  exit 1
+fi
 
 run_one() {
   name="$1"

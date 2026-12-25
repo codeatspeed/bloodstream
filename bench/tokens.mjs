@@ -26,6 +26,8 @@ for (const [name, rel] of fixtures) {
   const bs = spawnSync(path.join(root, 'dist/bloodstream'), ['--minimal'], { input: html, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
   if (bs.status !== 0) throw new Error(bs.stderr)
   const mdream = mdreamConvert(html, { minimal: true })
+  const mdreamNative = spawnSync(process.env.MDREAM_BIN || 'mdream', [], { input: html, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  if (mdreamNative.status !== 0) throw new Error(mdreamNative.stderr)
   const td = turndown.turndown(html)
   const nh = nhm.translate(html)
   const htmlTok = tok(html)
@@ -33,10 +35,12 @@ for (const [name, rel] of fixtures) {
     html_tokens: htmlTok,
     bloodstream_minimal: tok(bs.stdout),
     mdream_minimal: tok(mdream),
+    mdream_native_cli: tok(mdreamNative.stdout),
     turndown: tok(td),
     node_html_markdown: tok(nh),
     bloodstream_reduction_pct: +(100 * (1 - tok(bs.stdout) / htmlTok)).toFixed(1),
     mdream_reduction_pct: +(100 * (1 - tok(mdream) / htmlTok)).toFixed(1),
+    mdream_native_cli_reduction_pct: +(100 * (1 - tok(mdreamNative.stdout) / htmlTok)).toFixed(1),
   }
 }
 fs.mkdirSync(path.join(root, 'bench/out'), { recursive: true })

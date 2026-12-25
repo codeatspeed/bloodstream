@@ -19,6 +19,6 @@ do
   file=${pair#*:}
   echo "== $name ==" | tee -a "$OUT/rss.txt"
   /usr/bin/time -f "bloodstream rss_kb=%M" "$ROOT/dist/bloodstream" "$file" > /dev/null 2>> "$OUT/rss.txt"
-  /usr/bin/time -f "mdream rss_kb=%M" "$ROOT/bench/node_modules/.bin/mdream" < "$file" > /dev/null 2>> "$OUT/rss.txt"
+  /usr/bin/time -f "mdream rss_kb=%M" "${MDREAM_BIN:-$(command -v mdream)}" < "$file" > /dev/null 2>> "$OUT/rss.txt"
 done
 cat "$OUT/rss.txt"

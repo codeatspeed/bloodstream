@@ -37,19 +37,19 @@ const md = bs.htmlToMarkdown('<h1>Hello</h1>', { minimal: true })
 
 Native pure conversion, median of 50 runs:
 
-| Fixture | Bloodstream | mdream NAPI |
+| Fixture | Bloodstream | mdream native |
 |---|---|---|
-| Wikipedia medium (208014 B) | 0.885 ms | 1.143 ms |
-| GitHub Docs (402381 B) | 0.912 ms | 1.176 ms |
-| Wikipedia XL (2456193 B) | 9.758 ms | 11.226 ms |
+| Wikipedia medium (208014 B) | 0.816 ms | 0.668 ms |
+| GitHub Docs (402381 B) | 0.809 ms | 0.597 ms |
+| Wikipedia XL (2456193 B) | 9.715 ms | 6.206 ms |
 
 CLI end-to-end median, including startup:
 
-| Fixture | Bloodstream | mdream Node CLI |
+| Fixture | Bloodstream | mdream native CLI |
 |---|---|---|
-| Wikipedia medium | 2.271 ms | 41.620 ms |
-| GitHub Docs | 2.477 ms | 43.753 ms |
-| Wikipedia XL | 14.866 ms | 62.448 ms |
+| Wikipedia medium | 2.164 ms | 1.888 ms |
+| GitHub Docs | 2.420 ms | 1.951 ms |
+| Wikipedia XL | 14.732 ms | 9.156 ms |
 
 `--minimal` `o200k_base` tokens: 10198 / 6387 / 136182 versus raw HTML 63617 / 125248 / 813660.
 

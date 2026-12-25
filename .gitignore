@@ -19,8 +19,11 @@ npm/dist/
 npm/native/
 npm/LICENSE
 npm/*.tgz
-# Copied from dist/ by site/scripts/wasm.mjs
+# Made by site/scripts/prepare.mjs
 site/public/wasm/
+site/public/live/
+site/public/SKILL.md
+site/src/data/weights.json
 site/node_modules/
 site/dist/
 site/.astro/

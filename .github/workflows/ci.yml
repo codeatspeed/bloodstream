@@ -38,7 +38,7 @@ jobs:
       - name: Install Blood
         if: runner.os != 'Windows'
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/install.sh" "https://raw.githubusercontent.com/anomalyco/blood/$BLOOD_REV/tools/install/install.sh"
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/install.sh" "https://raw.githubusercontent.com/anomalyco/blood/$BLOOD_REV/tools/install/install.sh"
           sh "$RUNNER_TEMP/install.sh" --version "$BLOOD"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - name: Install Blood
@@ -46,14 +46,14 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           from="https://github.com/anomalyco/blood/releases/download/v$BLOOD"
-          curl -fsSLO "$from/blood-$BLOOD-windows-x86_64.zip" -O "$from/SHA256SUMS.txt"
+          curl -fsSL --retry 5 --retry-all-errors -O "$from/blood-$BLOOD-windows-x86_64.zip" -O "$from/SHA256SUMS.txt"
           sha256sum --ignore-missing -c SHA256SUMS.txt
           7z x -y -oblood "blood-$BLOOD-windows-x86_64.zip" > /dev/null
           cygpath -w "$(dirname "$(find "$PWD/blood" -name blood.exe | head -1)")" >> "$GITHUB_PATH"
       - name: Install Clang 18, which Ubuntu 22.04 does not have
         if: runner.os == 'Linux'
         run: |
-          sudo curl -fsSL -o /etc/apt/trusted.gpg.d/llvm.asc https://apt.llvm.org/llvm-snapshot.gpg.key
+          sudo curl -fsSL --retry 5 --retry-all-errors -o /etc/apt/trusted.gpg.d/llvm.asc https://apt.llvm.org/llvm-snapshot.gpg.key
           echo "deb https://apt.llvm.org/jammy/ llvm-toolchain-jammy-18 main" | sudo tee /etc/apt/sources.list.d/llvm.list
           sudo apt-get update -qq
           sudo apt-get install -y -qq clang-18 lld-18 llvm-18 > /dev/null
@@ -88,7 +88,7 @@ jobs:
       - name: Install Blood, LLVM and wasm-opt
         run: |
           brew install --quiet llvm lld binaryen
-          curl -fsSL -o "$RUNNER_TEMP/install.sh" "https://raw.githubusercontent.com/anomalyco/blood/$BLOOD_REV/tools/install/install.sh"
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/install.sh" "https://raw.githubusercontent.com/anomalyco/blood/$BLOOD_REV/tools/install/install.sh"
           sh "$RUNNER_TEMP/install.sh" --version "$BLOOD"
       - name: Build the WASM modules and the JavaScript
         run: |

@@ -4,6 +4,8 @@ namespace bloodstream
 pub struct Cli {
     @cli.Command(help: "Drop page chrome and minimise LLM tokens")
     pub minimal: bool
+    @cli.Command(help: "Write only the text of links and the descriptions of images")
+    pub no_links: bool
     @cli.Command(help: "Start with YAML frontmatter from title, meta, og:* and canonical")
     pub frontmatter: bool
     @cli.Command(help: "Write one JSON object with metadata and Markdown")
@@ -33,6 +35,7 @@ pub fn options_from_cli(c: Cli) -> Result<Options, str> {
     let .Some(include) = parse_selectors(c.include ?? "") else { return .Err("unsupported selector in --include") }
     .Ok(Options {
         minimal: c.minimal
+        no_links: c.no_links
         frontmatter: c.frontmatter && !c.json
         metadata: c.json
         interact: mode == "interact"

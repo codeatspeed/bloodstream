@@ -4,6 +4,8 @@ namespace bloodstream
 pub struct Options {
     /// Drop page chrome and spend as few tokens as possible.
     pub minimal: bool = false
+    /// Write only the text of links and the descriptions of images.
+    pub no_links: bool = false
     /// Put YAML frontmatter before the Markdown.
     pub frontmatter: bool = false
     /// Capture `StreamConverter.meta` without writing it.

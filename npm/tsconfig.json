@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "target": "es2022",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "lib": ["es2023", "dom", "dom.iterable", "dom.asynciterable", "esnext.weakref"],
+    "types": ["node"],
+    "strict": true,
+    "noUnusedLocals": true,
+    "skipLibCheck": true,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "rootDir": "src",
+    "outDir": "dist/types",
+    "paths": {
+      "bloodstream": ["./src/node.ts"],
+      "bloodstream/middleware": ["./src/middleware.ts"],
+      "bloodstream/crawl": ["./src/crawl.ts"]
+    }
+  },
+  "include": ["src"]
+}

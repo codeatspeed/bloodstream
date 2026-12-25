@@ -1,5 +1,28 @@
 namespace bloodstream
 
+/// Append `"title":…,"description":…,"canonical":…,"og":{…}`.
+pub fn push_json_meta(mut b: std.bytes.Bytes, m: bloodstream.engine.Meta) {
+    bloodstream.engine.puts(mut b, "\"title\":")
+    push_json_string(mut b, m.title.view_of())
+    bloodstream.engine.puts(mut b, ",\"description\":")
+    push_json_string(mut b, m.description.view_of())
+    bloodstream.engine.puts(mut b, ",\"canonical\":")
+    push_json_string(mut b, m.canonical.view_of())
+    bloodstream.engine.puts(mut b, ",\"og\":{")
+    let first = true
+    for i in 0..m.og.len() {
+        let key = m.og[i].0.view_of()
+        // JSON keys must not repeat; the first non-empty value wins, as in the frontmatter.
+        if m.og_index(key) != i { continue }
+        if !first { bloodstream.engine.put(mut b, ',') }
+        first = false
+        push_json_string(mut b, key)
+        bloodstream.engine.put(mut b, ':')
+        push_json_string(mut b, m.og[i].1.view_of())
+    }
+    bloodstream.engine.put(mut b, '}')
+}
+
 /// Append `s` as a JSON string literal (also a valid double-quoted YAML scalar).
 pub fn push_json_string(mut out: std.bytes.Bytes, b: [u8]) {
     let hex: [u8] = "0123456789abcdef"

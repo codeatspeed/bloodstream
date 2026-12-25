@@ -1,0 +1,15 @@
+{
+  "name": "bloodstream-parity",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node setup.mjs && node --test"
+  },
+  "devDependencies": {
+    "hono": "^5.0.5",
+    "vite": "^8.4.6",
+    "wrangler": "^4.177.0",
+    "typescript": "^7.1.2",
+    "@types/node": "^22.0.0"
+  }
+}

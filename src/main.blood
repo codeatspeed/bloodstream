@@ -4,13 +4,14 @@ pub const VERSION: str = "0.2.0"
 
 const MAX_INPUT: u64 = 1073741824
 
-const HELP: str = "usage: bloodstream [OPTIONS] [FILE]\n       bloodstream llms <DIR> [--origin URL]\n\nConvert HTML to Markdown.\n  --minimal           drop page chrome and minimise LLM tokens\n  --frontmatter       start with YAML from title, meta, og:* and canonical\n  --exclude LIST      drop matching elements: tag, .class, #id, [attr=value]\n  --include LIST      keep matching elements even if another option drops them\n  --split N           heading-aware chunks of at most about N tokens\n  --mode interact     map of interactive elements with selectors\n  --origin URL        resolve relative links\n  --json              one JSON object with metadata and Markdown\n  -o, --output FILE   write to FILE\n  -h, --help          show this help\n  -V, --version       show version\nWith no FILE, or FILE = -, read stdin.\n"
+const HELP: str = "usage: bloodstream [OPTIONS] [FILE]\n       bloodstream llms <DIR> [--origin URL]\n       bloodstream crawl <URL>          (npm package only)\n\nConvert HTML to Markdown.\n  --minimal           drop page chrome and minimise LLM tokens\n  --no-links          write only the text of links and the descriptions of images\n  --frontmatter       start with YAML from title, meta, og:* and canonical\n  --exclude LIST      drop matching elements: tag, .class, #id, [attr=value]\n  --include LIST      keep matching elements even if another option drops them\n  --split N           heading-aware chunks of at most about N tokens\n  --mode interact     map of interactive elements with selectors\n  --origin URL        resolve relative links\n  --json              one JSON object with metadata and Markdown\n  -o, --output FILE   write to FILE\n  -h, --help          show this help\n  -V, --version       show version\nWith no FILE, or FILE = -, read stdin.\n"
 
 pub fn main() -> u8 needs { std.sys.Host } {
     let args = std.os.args()
     if args.len() > 0 {
         if args[0] == "--help" || args[0] == "-h" { return emit(HELP) }
         if args[0] == "--version" || args[0] == "-V" { return emit("bloodstream ${VERSION}\n") }
+        if args[0] == "crawl" { return usage("crawl is part of the npm package: npx bloodstream crawl <URL>") }
         if args[0] == "llms" { return run_llms(args) }
         if args[0] == "--pure-bench" { return run_pure_bench(args) }
     }
@@ -136,21 +137,8 @@ priv fn push_field(mut b: std.bytes.Bytes, key: str, value: [u8]) {
 priv fn push_json(mut b: std.bytes.Bytes, got: bloodstream.engine.Converted, chunks: Vec<str>, split: bool, html_bytes: u64) {
     b.push_str("{\"html_bytes\":${html_bytes},\"markdown_bytes\":${got.markdown.len()}")
     b.push_str(",\"estimated_tokens\":${estimate_tokens(std.bytes.of_str(got.markdown))}")
-    push_field(mut b, "title", got.meta.title.view_of())
-    push_field(mut b, "description", got.meta.description.view_of())
-    push_field(mut b, "canonical", got.meta.canonical.view_of())
-    b.push_str(",\"og\":{")
-    let first = true
-    for i in 0..got.meta.og.len() {
-        // JSON keys must not repeat; the first non-empty value wins, as in the frontmatter.
-        if got.meta.og_index(got.meta.og[i].0.view_of()) != i { continue }
-        if !first { b.push_byte(',') }
-        first = false
-        push_json_string(mut b, got.meta.og[i].0.view_of())
-        b.push_byte(':')
-        push_json_string(mut b, got.meta.og[i].1.view_of())
-    }
-    b.push_byte('}')
+    b.push_byte(',')
+    push_json_meta(mut b, got.meta)
     if split {
         b.push_str(",\"chunks\":[")
         for i in 0..chunks.len() {

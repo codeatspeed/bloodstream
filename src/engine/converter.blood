@@ -1569,6 +1569,10 @@ priv fn open_link(mut c: StreamConverter, data: [u8], key: u64, from: u64, to: u
     if c.stack.len() >= MAX_DEPTH { return }
     // Links do not nest: a new one ends the open one.
     close_inline(mut c, key)
+    if c.opts.no_links {
+        push_frame(mut c, key, F_NONE, 0, true)
+        return
+    }
     let at = c.urls.len()
     let href: Option<(u64, u64)> = .None
     let title: Option<(u64, u64)> = .None
@@ -1678,6 +1682,7 @@ priv fn image(mut c: StreamConverter, data: [u8], from: u64, to: u64) {
     }
     // The open links' destinations end here; borrow the space after them.
     let at = c.urls.len()
+    if c.opts.no_links { src = .None }
     let ok = if src is .Some(s) { bloodstream.push_link_url(mut c.urls, data, s.0, s.1, c.opts, c.row) } else { false }
     let end = c.urls.len()
     c.urls.truncate(at)

@@ -1,30 +1,53 @@
 {
   "name": "bloodstream",
   "version": "0.2.0",
-  "description": "Single-pass HTML-to-Markdown engine with a native CLI and WASM fallback",
+  "description": "HTML to Markdown in one pass, for language models: a WASM module without dependencies, a command line program, a crawler, and adapters for Vite and web servers",
   "license": "MIT",
   "type": "module",
-  "bin": {
-    "bloodstream": "./bin/bloodstream.js"
-  },
+  "homepage": "https://codeatspeed.github.io/bloodstream/",
+  "repository": { "type": "git", "url": "git+https://github.com/codeatspeed/bloodstream.git", "directory": "npm" },
+  "bugs": "https://github.com/codeatspeed/bloodstream/issues",
+  "keywords": ["html", "markdown", "html-to-markdown", "llm", "llms-txt", "wasm", "streaming", "crawler", "vite-plugin"],
+  "bin": { "bloodstream": "bin/bloodstream.mjs" },
+  "main": "./dist/cjs/node.js",
+  "types": "./dist/types/node.d.ts",
   "exports": {
-    ".": "./index.js",
-    "./wasm": "./wasm.js"
+    ".": {
+      "workerd": { "types": "./dist/types/workerd.d.ts", "default": "./dist/workerd.js" },
+      "edge-light": { "types": "./dist/types/edge-light.d.ts", "default": "./dist/edge-light.js" },
+      "node": {
+        "import": { "types": "./dist/types/node.d.ts", "default": "./dist/node.js" },
+        "require": { "types": "./dist/cjs/types/node.d.ts", "default": "./dist/cjs/node.js" }
+      },
+      "types": "./dist/types/browser.d.ts",
+      "default": "./dist/browser.js"
+    },
+    "./manual": {
+      "require": { "types": "./dist/cjs/types/manual.d.ts", "default": "./dist/cjs/manual.js" },
+      "types": "./dist/types/manual.d.ts",
+      "default": "./dist/manual.js"
+    },
+    "./middleware": {
+      "require": { "types": "./dist/cjs/types/middleware.d.ts", "default": "./dist/cjs/middleware.js" },
+      "types": "./dist/types/middleware.d.ts",
+      "default": "./dist/middleware.js"
+    },
+    "./vite": {
+      "require": { "types": "./dist/cjs/types/vite.d.ts", "default": "./dist/cjs/vite.js" },
+      "types": "./dist/types/vite.d.ts",
+      "default": "./dist/vite.js"
+    },
+    "./crawl": {
+      "require": { "types": "./dist/cjs/types/crawl.d.ts", "default": "./dist/cjs/crawl.js" },
+      "types": "./dist/types/crawl.d.ts",
+      "default": "./dist/crawl.js"
+    },
+    "./bloodstream.wasm": "./dist/bloodstream.wasm",
+    "./bloodstream-interact.wasm": "./dist/bloodstream-interact.wasm",
+    "./package.json": "./package.json"
   },
-  "files": [
-    "bin",
-    "index.js",
-    "wasm.js",
-    "wasm",
-    "README.md"
-  ],
-  "optionalDependencies": {
-    "@bloodstream/linux-x64": "0.2.0",
-    "@bloodstream/darwin-arm64": "0.2.0",
-    "@bloodstream/darwin-x64": "0.2.0",
-    "@bloodstream/win32-x64": "0.2.0"
-  },
-  "engines": {
-    "node": ">=18.3"
-  }
+  "files": ["bin", "dist", "native", "README.md", "LICENSE"],
+  "engines": { "node": ">=20" },
+  "scripts": { "build": "node build.mjs" },
+  "devDependencies": { "@types/node": "^22.0.0", "esbuild": "^0.28.2", "typescript": "^7.1.2" }
 }

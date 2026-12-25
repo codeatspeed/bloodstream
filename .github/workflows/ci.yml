@@ -59,16 +59,6 @@ jobs:
           sudo apt-get install -y -qq clang-18 lld-18 llvm-18 > /dev/null
           echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
           echo BLOOD_CC=/usr/lib/llvm-18/bin/clang >> "$GITHUB_ENV"
-      # TRIAL
-      - name: Trial, as Blood builds it by default
-        if: contains(matrix.target, 'x64')
-        run: |
-          sh scripts/native.sh
-          mkdir -p "$RUNNER_TEMP/v3"
-          if [ "$RUNNER_OS" = Windows ]; then mv dist/bloodstream.exe "$RUNNER_TEMP/v3/"; else mv dist/bloodstream "$RUNNER_TEMP/v3/"; fi
-          ls "$RUNNER_TEMP/v3"
-          git checkout -- dist
-      # END TRIAL
       - name: Build for every x64 processor since 2009
         if: contains(matrix.target, 'x64')
         # Blood's default needs AVX2. Without it the program would stop halfway, after reading its input.
@@ -90,19 +80,6 @@ jobs:
               qemu-x86_64 -cpu Nehalem dist/bloodstream $mode < bench/fixtures/$page.html | cmp - want
             done
           done
-      # TRIAL
-      - name: Trial, compare
-        if: contains(matrix.target, 'x64')
-        run: |
-          for round in 1 2 3; do for page in wikipedia-small github-markdown-complete wikipedia-largest; do for mode in "" --minimal; do
-            for bin in "$RUNNER_TEMP/v3" dist; do echo "TRIAL $page $mode ${bin##*[/\\]} $("$bin/bloodstream" --pure-bench bench/fixtures/$page.html 60 $mode)"; done
-          done; done; done
-          for bin in "$RUNNER_TEMP/v3" dist; do ls -l "$bin"/ | grep -E ' bloodstream(.exe)?$'; done
-          if [ "$RUNNER_OS" = Linux ]; then
-            echo "TRIAL default under Nehalem:"; echo '<p>x</p>' | qemu-x86_64 -cpu Nehalem "$RUNNER_TEMP/v3/bloodstream" || echo "TRIAL exit $?"
-          fi
-          grep -m1 "model name" /proc/cpuinfo || true
-      # END TRIAL
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-${{ matrix.target }}

@@ -112,7 +112,7 @@ Median ms, the mean of two runs of `node bench/run.mjs pure`, in the order porta
 
 The stripped bloodstream program has 776,304 bytes either way. The mdream one has 699,936 bytes, and 699,968 for this machine.
 
-Two differences remain. bloodstream is built with a profile and mdream is not, as described above. And on Intel and AMD, Blood’s default already uses AVX2, where Rust’s stays with SSE2. There are no results for those chips here, and a fair comparison on them would need `-C target-cpu=x86-64-v3` for mdream.
+Two differences remain. bloodstream is built with a profile and mdream is not, as described above. And on Intel and AMD, Blood’s default already uses AVX2, where Rust’s stays with SSE2. The programs in the npm package are built without AVX2 (`BLOOD_CPU=x86-64-v2`), so that they run on older processors. There are no results for those chips here, and a fair comparison on them would need `-C target-cpu=x86-64-v3` for mdream.
 
 ## From Node
 

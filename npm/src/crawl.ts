@@ -1,5 +1,8 @@
 // `bloodstream/crawl`: every page of a site as Markdown. Uses `fetch`; Playwright only when asked to.
 import { type BloodstreamOptions, convert, generateLlmsTxt } from 'bloodstream'
+import { type MapEntry, renderSiteMap, tidy } from './sitemap.js'
+
+export type { MapEntry } from './sitemap.js'
 
 export interface CrawlOptions extends Omit<BloodstreamOptions, 'origin' | 'exclude' | 'include'> {
   /** Default: 50. */
@@ -41,8 +44,25 @@ export interface CrawlResult {
   llmsFullTxt: string
 }
 
+export interface SiteMapOptions extends Pick<CrawlOptions, 'concurrency' | 'include' | 'exclude' | 'playwright' | 'timeout' | 'onError' | 'signal'> {
+  /** Default: all that the sitemap lists, or 50 when following links. */
+  maxPages?: number
+  /** Load every page for its title and description. Without it, names are made from the addresses. */
+  titles?: boolean
+}
+
+export interface SiteMapResult {
+  /** All links in one document, grouped by folder, with a table of contents. */
+  markdown: string
+  pages: MapEntry[]
+  /** Sitemaps and pages that could not be read. A page from a sitemap is listed all the same. */
+  errors: { url: string; reason: string }[]
+  /** `false` where no sitemap lists the pages, and they were found by following links. */
+  sitemap: boolean
+}
+
 const AGENT = 'bloodstream', USER_AGENT = 'bloodstream-crawl (+https://github.com/codeatspeed/bloodstream)'
-const MAX_PAGE = 20_000_000, MAX_SITEMAPS = 50
+const MAX_PAGE = 20_000_000, MAX_SITEMAP = 52_428_800, MAX_SITEMAPS = 500
 /** Files that are certainly not pages. */
 const NOT_A_PAGE = /\.(?:avif|bmp|css|csv|docx?|dmg|epub|exe|gif|gz|ico|jpe?g|js|json|mjs|mov|mp[34]|og[gv]|pdf|png|pptx?|rss|svg|tar|tgz|ttf|txt|wasm|wav|web[mp]|woff2?|xlsx?|xml|zip)$/i
 
@@ -138,16 +158,16 @@ function filePath(url: URL, taken: Set<string>): string {
   return path
 }
 
-async function readBody(response: Response): Promise<Uint8Array> {
+async function readBody(response: Response, limit = MAX_PAGE): Promise<Uint8Array> {
   const parts: Uint8Array[] = [], reader = response.body?.getReader()
   let size = 0
   while (reader) {
     const { done, value } = await reader.read()
     if (done) break
     size += value.length
-    if (size > MAX_PAGE) {
+    if (size > limit) {
       await reader.cancel()
-      throw new Error(`larger than ${MAX_PAGE / 1e6} MB`)
+      throw new Error(`larger than ${Math.floor(limit / 1e6)} MB`)
     }
     parts.push(value)
   }
@@ -228,15 +248,37 @@ async function withPlaywright(timeout: number, allowed: (url: string) => boolean
   }
 }
 
-/** Convert the pages of a site. They come from its sitemap, or from its links where it has none. */
-export async function crawlSite(start: string, options: CrawlOptions = {}): Promise<CrawlResult> {
-  const { maxPages = 50, timeout = 30_000, signal, minimal, links, drop, keep } = options
-  if (!Number.isInteger(maxPages) || maxPages < 1) throw new TypeError('maxPages must be a positive whole number')
+type Get = (url: string, accept?: string) => Promise<Response>
+type Failures = CrawlResult['errors']
+
+const reasonOf = (error: unknown, timeout: number) => error instanceof Error
+  ? (error.name === 'TimeoutError' ? `no answer within ${timeout / 1000} s` : error.cause instanceof Error ? error.cause.message : error.message)
+  : String(error)
+
+interface Site {
+  /** The address that was given, after redirects. */
+  home: URL
+  /** Whether `home` is a sitemap and not a page. */
+  isSitemap: boolean
+  /** Every address in the sitemaps, unfiltered. */
+  listed: string[]
+  /** Sitemaps that could not be read. */
+  errors: Failures
+  robots: Rules
+  get: Get
+  /** Do `include` and `exclude` let it through? */
+  matches(url: URL): boolean
+}
+
+/** Find out what a site has: robots.txt and sitemaps. */
+async function openSite(start: string, options: CrawlOptions): Promise<Site> {
+  const { maxPages, timeout = 30_000, signal } = options
+  if (maxPages !== undefined && (!Number.isInteger(maxPages) || maxPages < 1)) throw new TypeError('maxPages must be a positive whole number')
   if (options.concurrency !== undefined && (!Number.isInteger(options.concurrency) || options.concurrency < 1)) throw new TypeError('concurrency must be a positive whole number')
   const first = normal(start)
   if (!/^https?:$/.test(first.protocol)) throw new TypeError('the address must start with http:// or https://')
 
-  const get = async (url: string, accept = 'text/html,application/xhtml+xml'): Promise<Response> => {
+  const get: Get = async (url, accept = 'text/html,application/xhtml+xml') => {
     for (let attempt = 0; ; attempt++) {
       const limit = AbortSignal.timeout(timeout)
       const response = await fetch(url, { headers: { accept, 'user-agent': USER_AGENT }, signal: signal ? AbortSignal.any([signal, limit]) : limit })
@@ -250,6 +292,8 @@ export async function crawlSite(start: string, options: CrawlOptions = {}): Prom
   const landed = await get(first.href)
   await landed.body?.cancel()
   const home = landed.ok && landed.url ? normal(landed.url) : first, origin = home.origin
+  // Was it a sitemap that was asked for?
+  const named = /\.xml(\.gz)?$/i.test(first.pathname), type = landed.ok ? landed.headers.get('content-type') ?? '' : ''
 
   const answer = await get(`${origin}/robots.txt`, 'text/plain')
   // As the standard asks: no file means no rules, and a broken server means stay out.
@@ -257,28 +301,43 @@ export async function crawlSite(start: string, options: CrawlOptions = {}): Prom
   const robots = parseRobots(answer.ok && !/html/i.test(answer.headers.get('content-type') ?? '') ? await answer.text() : '')
 
   const wanted = (options.include ?? []).map(glob), unwanted = (options.exclude ?? []).map(glob)
-  const inScope = (url: URL) => url.origin === origin && !NOT_A_PAGE.test(url.pathname) && robots.allows(url)
   const matches = (url: URL) => (!wanted.length || wanted.some(r => r.test(url.pathname))) && !unwanted.some(r => r.test(url.pathname))
   if (!robots.allows(home)) throw new Error(`robots.txt does not allow ${home.href}`)
 
+  const site = { home, robots, get, matches }
+  if (named || (/xml|gzip/i.test(type) && !/xhtml/i.test(type))) {
+    const { pages, errors, read } = await fromSitemaps([home.href], origin, get, timeout, signal)
+    if (read) return { ...site, isSitemap: true, listed: pages, errors }
+    if (named) throw new Error(`cannot read ${home.href}: ${errors[0].reason}`)
+  }
+  const guess = `${origin}/sitemap.xml`
+  const { pages, errors } = await fromSitemaps(robots.sitemaps.length ? robots.sitemaps : [guess], origin, get, timeout, signal)
+  // Where robots.txt names no sitemap, it is no error that there is none.
+  return { ...site, isSitemap: false, listed: pages, errors: robots.sitemaps.length ? errors : errors.filter(e => e.url !== guess) }
+}
+
+const inScope = ({ home, robots }: Site, url: URL) => url.origin === home.origin && !NOT_A_PAGE.test(url.pathname) && robots.allows(url)
+
+interface Found extends Omit<CrawledPage, 'path'> { /** The address before redirects. */ from: string }
+
+/** Load `addresses`, and with `follow` also what they link to. */
+async function loadPages(site: Site, addresses: string[], follow: boolean, options: CrawlOptions): Promise<{ found: Found[]; errors: Failures }> {
+  const { maxPages = 50, timeout = 30_000, signal, minimal, links, drop, keep } = options
+  const { robots, get, matches, home: { origin } } = site
   const queue: URL[] = [], seen = new Set<string>()
   const add = (address: string) => {
     let url: URL
     try { url = normal(address) } catch { return }
-    if (seen.has(url.href) || !inScope(url)) return
+    if (seen.has(url.href) || !inScope(site, url)) return
     seen.add(url.href)
     queue.push(url)
   }
-  add(home.href)
-  const listed = await fromSitemaps(robots.sitemaps.length ? robots.sitemaps : [`${origin}/sitemap.xml`], origin, get)
-  const pagesListed = listed.filter((address) => { try { const url = normal(address); return inScope(url) && matches(url) } catch { return false } })
-  for (const address of pagesListed) add(address)
-  const follow = pagesListed.length === 0
+  for (const address of addresses) add(address)
 
   const loader = options.playwright
     ? await withPlaywright(timeout, url => new URL(url).origin === origin)
     : withFetch(get, url => new URL(url).origin === origin)
-  const found = new Map<number, Omit<CrawledPage, 'path'>>(), done = new Set<string>(), failed = new Map<number, CrawlResult['errors'][number]>()
+  const found = new Map<number, Found>(), done = new Set<string>(), failed = new Map<number, Failures[number]>()
   let next = 0, turn = Promise.resolve()
   const waiting: (() => void)[] = []
   let busy = 0
@@ -311,10 +370,10 @@ export async function crawlSite(start: string, options: CrawlOptions = {}): Prom
         if (follow) for (const link of linksIn(page.html, at)) add(link)
         if (!save) continue
         const { markdown, frontmatter, title, description, og } = convert(page.html, { minimal, links, exclude: drop, include: keep, origin: page.url })
-        found.set(index, { url: at.href, markdown, frontmatter, title: title || og.title || '', description: description || og.description || '' })
+        found.set(index, { from: url.href, url: at.href, markdown, frontmatter, title: title || og.title || '', description: description || og.description || '' })
       } catch (error) {
         signal?.throwIfAborted()
-        const reason = error instanceof Error ? (error.name === 'TimeoutError' ? `no answer within ${timeout / 1000} s` : error.cause instanceof Error ? error.cause.message : error.message) : String(error)
+        const reason = reasonOf(error, timeout)
         failed.set(index, { url: url.href, reason })
         options.onError?.(url.href, reason)
       } finally {
@@ -330,9 +389,22 @@ export async function crawlSite(start: string, options: CrawlOptions = {}): Prom
   }
 
   const inOrder = <T>(map: Map<number, T>) => [...map].sort(([a], [b]) => a - b).map(([, value]) => value)
-  const errors = inOrder(failed), taken = new Set(['llms.txt', 'llms-full.txt'])
   // In the order they were found, whichever answered first.
-  const pages = inOrder(found).slice(0, maxPages).map(page => ({ ...page, path: filePath(new URL(page.url), taken) }))
+  return { found: inOrder(found).slice(0, maxPages), errors: inOrder(failed) }
+}
+
+/**
+ * Convert the pages of a site. They come from its sitemap, or from its links where it has none.
+ * @param start A page of the site, or the address of a sitemap.
+ */
+export async function crawlSite(start: string, options: CrawlOptions = {}): Promise<CrawlResult> {
+  const site = await openSite(start, options), { home } = site
+  const listed = site.listed.filter((address) => {
+    try { const url = normal(address); return inScope(site, url) && site.matches(url) } catch { return false }
+  })
+  const { found, errors } = await loadPages(site, site.isSitemap ? listed : [home.href, ...listed], !site.isSitemap && !listed.length, options)
+  const taken = new Set(['llms.txt', 'llms-full.txt'])
+  const pages = found.map(({ from: _, ...page }) => ({ ...page, path: filePath(new URL(page.url), taken) }))
   for (const page of pages) options.onPage?.(page)
   return {
     pages,
@@ -341,26 +413,69 @@ export async function crawlSite(start: string, options: CrawlOptions = {}): Prom
   }
 }
 
-/** The pages that sitemaps list, in order. */
-async function fromSitemaps(maps: string[], origin: string, get: (url: string, accept: string) => Promise<Response>): Promise<string[]> {
-  const queue = [...maps], seen = new Set<string>(), pages: string[] = []
-  while (queue.length && seen.size < MAX_SITEMAPS) {
-    const address = queue.shift()!
+/**
+ * One Markdown document with a link to every page of a site, grouped by folder.
+ * @param start A page of the site, or the address of a sitemap.
+ */
+export async function siteMap(start: string, options: SiteMapOptions = {}): Promise<SiteMapResult> {
+  const site = await openSite(start, options), { home, errors } = site
+  for (const { url, reason } of errors) options.onError?.(url, reason)
+  // The links are only written down, not loaded, so http or www does not make it another site.
+  const host = (url: URL) => url.host.replace(/^www\./, '')
+  const seen = new Set<string>(), listed: string[] = []
+  for (const address of site.listed) {
+    let url: URL
+    try { url = normal(address) } catch { continue }
+    if (seen.has(url.href) || !/^https?:$/.test(url.protocol) || host(url) !== host(home) || NOT_A_PAGE.test(url.pathname) || !site.matches(url)) continue
+    seen.add(url.href)
+    listed.push(url.href)
+  }
+  const result = (pages: MapEntry[], sitemap: boolean): SiteMapResult => ({ markdown: renderSiteMap(pages, home.href), pages, errors, sitemap })
+
+  if (!listed.length && !site.isSitemap) {
+    const loaded = await loadPages(site, [home.href], true, options)
+    errors.push(...loaded.errors)
+    return result(tidy(loaded.found), false)
+  }
+  const pages: MapEntry[] = listed.slice(0, options.maxPages).map(url => ({ url }))
+  if (options.titles && pages.length) {
+    const loaded = await loadPages(site, pages.map(page => page.url), false, { ...options, maxPages: pages.length })
+    errors.push(...loaded.errors)
+    const titles = new Map(loaded.found.map(page => [page.from, page]))
+    return result(tidy(pages.map(({ url }) => ({ ...titles.get(url), url }))), true)
+  }
+  return result(pages, true)
+}
+
+/** The pages that sitemaps list, in order. `read` is how many sitemaps there were. */
+async function fromSitemaps(maps: string[], origin: string, get: Get, timeout: number, signal?: AbortSignal): Promise<{ pages: string[]; errors: Failures; read: number }> {
+  const queue = [...maps], seen = new Set<string>(), pages: string[] = [], errors: Failures = []
+  let read = 0
+  for (let next = 0; next < queue.length; next++) {
+    let url = queue[next]
     try {
-      const url = new URL(address, origin).href
+      url = new URL(url, origin).href
       if (seen.has(url)) continue
+      if (seen.size === MAX_SITEMAPS) {
+        errors.push({ url, reason: `only the first ${MAX_SITEMAPS} sitemaps are read` })
+        break
+      }
       seen.add(url)
       const response = await get(url, 'application/xml,text/xml')
-      if (!response.ok) { await response.body?.cancel(); continue }
-      let bytes = await readBody(response)
+      if (!response.ok) { await response.body?.cancel(); throw new Error(`HTTP ${response.status}`) }
+      let bytes = await readBody(response, MAX_SITEMAP)
       if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
-        bytes = await readBody(new Response(new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip'))))
+        bytes = await readBody(new Response(new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip'))), MAX_SITEMAP)
       }
-      const xml = new TextDecoder().decode(bytes)
-      const locations = [...xml.matchAll(/<(?:\w+:)?loc>\s*(?:<!\[CDATA\[)?\s*([^<\]]*?)\s*(?:\]\]>)?\s*<\/(?:\w+:)?loc>/gi)].map(m => entities(m[1]))
-      if (/<(?:\w+:)?sitemapindex[\s>]/i.test(xml)) queue.push(...locations)
-      else if (/<(?:\w+:)?urlset[\s>]/i.test(xml)) pages.push(...locations)
-    } catch { /* one sitemap less */ }
+      const xml = new TextDecoder().decode(bytes), index = /<(?:\w+:)?sitemapindex[\s>]/i.test(xml)
+      if (!index && !/<(?:\w+:)?urlset[\s>]/i.test(xml)) throw new Error('not a sitemap')
+      read++
+      // Not <image:loc>, which is a picture on a page.
+      for (const m of xml.matchAll(/<(?!image:)(?:\w+:)?loc>\s*(?:<!\[CDATA\[)?\s*([^<\]]*?)\s*(?:\]\]>)?\s*<\/(?:\w+:)?loc>/gi)) (index ? queue : pages).push(entities(m[1]))
+    } catch (error) {
+      signal?.throwIfAborted()
+      errors.push({ url, reason: reasonOf(error, timeout) })
+    }
   }
-  return pages
+  return { pages, errors, read }
 }

@@ -1,11 +1,11 @@
 // The command line without the native program: the same options, output and exit codes, on top of the
-// WASM module. And `crawl`, which only exists here. test/parity/cli.test.mjs compares the two.
+// WASM module. And `crawl` and `sitemap`, which only exist here. test/parity/cli.test.mjs compares the two.
 import { createReadStream } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { type BloodstreamOptions, convert, estimateTokens, interact, splitMarkdown, StreamConverter } from 'bloodstream'
-import { crawlSite } from 'bloodstream/crawl'
+import { crawlSite, siteMap } from 'bloodstream/crawl'
 import { convertDirectory } from './directory.js'
 
 declare const VERSION: string
@@ -14,7 +14,7 @@ declare const HELP: string
 const CRAWL_HELP = `usage: bloodstream crawl <URL> [OPTIONS]
 
 Convert the pages of a site. They come from its sitemap, or from its links where
-it has none. robots.txt is respected.
+it has none. URL can also be a sitemap. robots.txt is respected.
   --out DIR           where the Markdown goes (default: the host name)
   --max-pages N       default: 50
   --concurrency N     pages to load at the same time (default: 8)
@@ -23,6 +23,22 @@ it has none. robots.txt is respected.
   --minimal           drop page chrome and minimise LLM tokens
   --no-links          write only the text of links and the descriptions of images
   --frontmatter       start every page with YAML from its title and meta tags
+  --playwright        load pages in a browser, for sites that need scripts
+  -h, --help          show this help
+`
+
+const SITEMAP_HELP = `usage: bloodstream sitemap <URL> [OPTIONS]
+
+Write one Markdown document with a link to every page of a site, grouped by
+folder, with a table of contents. URL is a sitemap, or any page of the site.
+Where there is no sitemap, it follows links. robots.txt is respected.
+  -o, --output FILE   write to FILE instead of stdout
+  --titles            load every page for its title and description; without it,
+                      names are made from the addresses
+  --max-pages N       default: all in the sitemap, or 50 when following links
+  --concurrency N     pages to load at the same time (default: 8)
+  --include GLOB      only these paths, as in '/docs/**'; may be repeated
+  --exclude GLOB      not these paths; may be repeated
   --playwright        load pages in a browser, for sites that need scripts
   -h, --help          show this help
 `
@@ -121,48 +137,84 @@ async function llms(args: string[]): Promise<void> {
   }
 }
 
-async function crawl(args: string[]): Promise<void> {
-  let parsed
-  try {
-    const text = { type: 'string' as const }, flag = { type: 'boolean' as const }
-    parsed = parseArgs({
-      args,
-      allowPositionals: true,
-      options: {
-        out: text, 'max-pages': text, concurrency: text, include: { ...text, multiple: true }, exclude: { ...text, multiple: true },
-        minimal: flag, 'no-links': flag, frontmatter: flag, playwright: flag, help: { ...flag, short: 'h' },
-      },
-    })
-  } catch (error) {
-    throw new Failure(`${(error as Error).message} (try crawl --help)`, 2)
-  }
-  const { values, positionals } = parsed
-  if (values.help) return print(CRAWL_HELP)
-  if (positionals.length !== 1) throw new Failure('crawl needs one address (try crawl --help)', 2)
+const text = { type: 'string' as const }, flag = { type: 'boolean' as const }
+/** What `crawl` and `sitemap` have in common. */
+const SITE = {
+  'max-pages': text, concurrency: text, include: { ...text, multiple: true as const }, exclude: { ...text, multiple: true as const },
+  playwright: flag, help: { ...flag, short: 'h' },
+}
+
+function siteOptions(values: { 'max-pages'?: string; concurrency?: string; include?: string[]; exclude?: string[]; playwright?: boolean }) {
   const count = (name: 'max-pages' | 'concurrency') => {
     const value = values[name]
     if (value !== undefined && !/^[1-9]\d*$/.test(value)) throw new Failure(`--${name} needs a positive whole number`, 2)
     return value === undefined ? undefined : Number(value)
   }
+  return { maxPages: count('max-pages'), concurrency: count('concurrency'), include: values.include, exclude: values.exclude, playwright: values.playwright }
+}
+
+function siteAddress(command: string, positionals: string[]): string {
+  if (positionals.length !== 1) throw new Failure(`${command} needs one address (try ${command} --help)`, 2)
   const address = /^[a-z][a-z\d+.-]*:\/\//i.test(positionals[0]) ? positionals[0] : `https://${positionals[0]}`
   if (!URL.canParse(address)) throw new Failure(`${positionals[0]} is not an address`, 2)
+  return address
+}
+
+function siteFailure(error: unknown, address: string): Failure {
+  const { cause, message } = error as Error
+  return new Failure(cause instanceof Error ? `cannot reach ${address}: ${cause.message || (cause as NodeJS.ErrnoException).code}` : message, 1)
+}
+
+async function sitemap(args: string[]): Promise<void> {
+  let parsed
+  try {
+    parsed = parseArgs({ args, allowPositionals: true, options: { ...SITE, output: { ...text, short: 'o' }, titles: flag } })
+  } catch (error) {
+    throw new Failure(`${(error as Error).message} (try sitemap --help)`, 2)
+  }
+  const { values, positionals } = parsed
+  if (values.help) return print(SITEMAP_HELP)
+  const address = siteAddress('sitemap', positionals), shared = siteOptions(values)
+  let result
+  try {
+    result = await siteMap(address, {
+      ...shared,
+      titles: values.titles,
+      onError: (url, reason) => console.error(`could not read ${url}: ${reason}`),
+    })
+  } catch (error) {
+    throw siteFailure(error, address)
+  }
+  const { markdown, pages } = result
+  if (!pages.length) throw new Failure('found no pages', 1)
+  // Not part of the document, but whoever reads it should know that it may not be complete.
+  if (!result.sitemap) console.error(`no sitemap lists these pages; they were found by following links, up to ${shared.maxPages ?? 50} (--max-pages)`)
+  if (values.output === undefined) return print(markdown)
+  try { await writeFile(values.output, markdown) } catch { throw new Failure(`cannot write ${values.output}`, 1) }
+  await print(`wrote ${pages.length} ${pages.length === 1 ? 'link' : 'links'} to ${values.output}\n`)
+}
+
+async function crawl(args: string[]): Promise<void> {
+  let parsed
+  try {
+    parsed = parseArgs({ args, allowPositionals: true, options: { ...SITE, out: text, minimal: flag, 'no-links': flag, frontmatter: flag } })
+  } catch (error) {
+    throw new Failure(`${(error as Error).message} (try crawl --help)`, 2)
+  }
+  const { values, positionals } = parsed
+  if (values.help) return print(CRAWL_HELP)
+  const address = siteAddress('crawl', positionals), shared = siteOptions(values)
   const out = resolve(values.out ?? new URL(address).hostname)
   let result
   try {
     result = await crawlSite(address, {
-      maxPages: count('max-pages'),
-      concurrency: count('concurrency'),
-      include: values.include,
-      exclude: values.exclude,
+      ...shared,
       minimal: values.minimal,
       links: !values['no-links'],
-      playwright: values.playwright,
       onError: (url, reason) => console.error(`skipped ${url}: ${reason}`),
     })
   } catch (error) {
-    if (error instanceof Failure) throw error
-    const { cause, message } = error as Error
-    throw new Failure(cause instanceof Error ? `cannot reach ${address}: ${cause.message || (cause as NodeJS.ErrnoException).code}` : message, 1)
+    throw siteFailure(error, address)
   }
   if (!result.pages.length) throw new Failure('found no pages', 1)
   const write = async (path: string, text: string) => {
@@ -184,6 +236,7 @@ export async function run(args: string[]): Promise<number> {
     else if (args[0] === '--version' || args[0] === '-V') await print(`bloodstream ${VERSION}\n`)
     else if (args[0] === 'llms') await llms(args.slice(1))
     else if (args[0] === 'crawl') await crawl(args.slice(1))
+    else if (args[0] === 'sitemap') await sitemap(args.slice(1))
     else await convertOne(args)
     return 0
   } catch (error) {

@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
-import { crawlSite, parseRobots } from 'bloodstream/crawl'
+import { crawlSite, parseRobots, siteMap } from 'bloodstream/crawl'
 
 const dir = mkdtempSync(join(tmpdir(), 'bloodstream-crawl-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -110,10 +110,97 @@ test('file names cannot leave the directory', async () => {
   assert.deepEqual(pages.map(p => p.path), ['index.md', '.._.._etc_passwd.md', 'a_.._b.md', '_CON.md', 'x_y.md', 'Case.md', 'case-2.md', '_.md'])
 })
 
+test('a sitemap can be the start', async () => {
+  const site = await serve({ '/one': 'one', '/unlisted': 'u', '/feed.xml': '<rss/>' })
+  site.pages['/map.xml'] = `<urlset><url><loc>${site.base}/one</loc></url></urlset>`
+  assert.deepEqual(urls(await crawlSite(`${site.base}/map.xml`)), ['/one'])
+  await assert.rejects(crawlSite(`${site.base}/feed.xml`), /not a sitemap/)
+  await assert.rejects(siteMap(`${site.base}/gone.xml`), /HTTP 404/)
+})
+
+test('one document with all links', async () => {
+  const site = await serve({
+    '/docs/': '<title>The docs | Site</title><meta name=description content="All [of] it">',
+    '/docs/api/a': '<title>A | Site</title><meta name=description content=Stock>', '/docs/api/b': '<title>B | Site</title><meta name=description content=Stock>',
+  })
+  const { base, log, pages } = site, { host } = new URL(base)
+  const loc = path => `<url><loc>${base}${path}</loc><image:image><image:loc>${base}/picture</image:loc></image:image></url>`
+  const paths = ['/', '/about-us.html', '/docs/', '/docs/api/a', '/docs/api/b', '/docs/api/b#x', '/docs/v1.2/', '/contents/x?q=1&amp;r=(2', '/%5Bx%5D/%2A', '/a.pdf']
+  pages['/index.xml'] = `<sitemapindex><sitemap><loc>${base}/1.xml</loc></sitemap><sitemap><loc>${base}/gone.xml</loc></sitemap></sitemapindex>`
+  pages['/1.xml'] = `<urlset>${paths.map(loc).join('')}<url><loc>https://elsewhere.example/</loc></url><url><loc>javascript:alert(1)</loc></url></urlset>`
+  const map = await siteMap(`${base}/index.xml`)
+  assert.equal(map.markdown, `# ${host}
+
+8 pages, from <${base}/index.xml>
+
+## Contents
+
+- [Pages](#pages) (2)
+- [Docs](#docs) (4)
+- [Contents](#contents-1) (1)
+- [\\[x\\]](#x) (1)
+
+## Pages
+
+- [Home](${base}/)
+- [About us](${base}/about-us.html)
+
+## Docs
+
+- [Docs](${base}/docs/)
+- **Api**
+  - [A](${base}/docs/api/a)
+  - [B](${base}/docs/api/b)
+- [V1.2](${base}/docs/v1.2/)
+
+## Contents
+
+- [X (?q=1&r=(2)](${base}/contents/x?q=1&r=\\(2)
+
+## \\[x\\]
+
+- [\\*](${base}/%5Bx%5D/%2A)
+`)
+  assert.equal(map.sitemap, true)
+  assert.deepEqual(map.errors, [{ url: `${base}/gone.xml`, reason: 'HTTP 404' }])
+  assert.ok(!log.some(path => path.startsWith('/docs')), 'no page is loaded')
+
+  // Titles, without what the pages repeat. A page that cannot be loaded keeps the name from its address.
+  const titled = await siteMap(`${base}/index.xml`, { titles: true, include: ['/docs/**'] })
+  assert.equal(titled.markdown, `# ${host}/docs
+
+4 pages, from <${base}/index.xml>
+
+## Contents
+
+- [Pages](#pages) (2)
+- [Api](#api) (2)
+
+## Pages
+
+- [The docs](${base}/docs/): All \\[of\\] it
+- [V1.2](${base}/docs/v1.2/)
+
+## Api
+
+- [A](${base}/docs/api/a)
+- [B](${base}/docs/api/b)
+`)
+  assert.equal((await siteMap(`${base}/index.xml`, { maxPages: 2 })).pages.length, 2)
+})
+
+test('the links of a site without a sitemap', async () => {
+  const { base } = await serve({ '/': '<title>Home</title><a href=/a>a</a><a href=/gone>g</a>', '/a': '<title>A</title>' })
+  const { markdown, sitemap, errors } = await siteMap(base)
+  assert.equal(markdown, `# ${new URL(base).host}\n\n2 pages, from <${base}/>\n\n- [Home](${base}/)\n- [A](${base}/a)\n`)
+  assert.deepEqual([sitemap, errors.map(e => e.reason)], [false, ['HTTP 404']])
+})
+
 test('the command', async () => {
   const { base } = await serve({ '/': '<title>Home</title><nav>menu</nav><main><p>hello <a href=/docs/a>a</a></p></main>', '/docs/a': '<title>A</title><p>a' })
-  const run = (...args) => new Promise((done) => {
-    const child = spawn(process.execPath, [fileURLToPath(new URL('node_modules/bloodstream/bin/bloodstream.mjs', import.meta.url)), 'crawl', ...args], { cwd: dir })
+  const run = (...args) => program('crawl', ...args)
+  const program = (...args) => new Promise((done) => {
+    const child = spawn(process.execPath, [fileURLToPath(new URL('node_modules/bloodstream/bin/bloodstream.mjs', import.meta.url)), ...args], { cwd: dir })
     let stdout = '', stderr = ''
     child.stdout.on('data', d => { stdout += d })
     child.stderr.on('data', d => { stderr += d })
@@ -128,6 +215,16 @@ test('the command', async () => {
   assert.match((await run('--help')).stdout, /--max-pages/)
   for (const args of [[], ['a', 'b'], [base, '--max-pages', '0'], [base, '--nope']]) assert.equal((await run(...args)).status, 2, args.join(' '))
   assert.equal((await run('http://127.0.0.1:1')).status, 1)
+
+  const links = await program('sitemap', base)
+  assert.equal(links.status, 0)
+  assert.match(links.stdout, /- \[Home\]\(/)
+  assert.match(links.stderr, /following links/)
+  assert.match((await program('sitemap', base, '-o', 'links.md')).stdout, /^wrote 2 links to links\.md/)
+  assert.equal(readFileSync(join(dir, 'links.md'), 'utf8'), links.stdout)
+  assert.match((await program('sitemap', '--help')).stdout, /--titles/)
+  for (const args of [[], [base, '--max-pages', '0'], [base, '--nope']]) assert.equal((await program('sitemap', ...args)).status, 2, args.join(' '))
+
   // Playwright is not installed here, and nothing should be written.
   const browser = await run(base, '--playwright', '--out', 'none')
   assert.equal(browser.status, 1)

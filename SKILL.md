@@ -9,7 +9,7 @@ compatibility: Node.js 20 or newer for npx. The native program needs nothing.
 
 `npx bloodstream` runs the npm package. A copy built from
 [the repository](https://github.com/codeatspeed/bloodstream) is the program `bloodstream`, with the same
-options except `crawl`.
+options except `crawl` and `sitemap`.
 
 ## Read a page
 
@@ -62,6 +62,16 @@ file for each page, with `llms.txt` and `llms-full.txt`. For HTML files you alre
 ```sh
 npx bloodstream llms dist --origin https://example.com/
 ```
+
+## See what a site has
+
+```sh
+npx bloodstream sitemap https://example.com/ --include '/docs/**'
+```
+
+One Markdown list with the links of all pages, grouped by folder. Use it to choose what to read. The address
+can also be that of a sitemap. Without a sitemap it follows links, up to `--max-pages`. `--titles` loads every
+page for its title and description, which takes longer.
 
 ## From JavaScript
 

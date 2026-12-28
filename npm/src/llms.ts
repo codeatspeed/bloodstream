@@ -19,7 +19,7 @@ export interface LlmsOptions {
 export const heading = (markdown: string) => markdown.split('\n').find(line => line.startsWith('# '))?.slice(2).trim()
 
 /** A link destination. Parentheses are only a problem when they are not in pairs. */
-function destination(url: string): string {
+export function destination(url: string): string {
   let depth = 0, balanced = true
   for (const c of url) {
     if (c === '(') depth++

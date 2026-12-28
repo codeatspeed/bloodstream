@@ -225,6 +225,49 @@ It reads the sitemap, or follows links if there is none, stays on the site, and 
 `--include` and `--exclude` are paths here, where `*` stays within one part of a path and `**` does not.
 `--playwright` loads the pages in a browser, for sites that need scripts. That needs
 `npm install playwright`. `crawlSite` from `bloodstream/crawl` does the same from JavaScript.
+The address can also be that of a sitemap.
+
+## All links of a site in one file
+
+```sh
+npx bloodstream sitemap https://example.com/sitemap.xml -o links.md
+```
+
+This writes one Markdown document with a link to every page, nested like the addresses are. Each top-level
+folder is a section, and the table of contents links to it:
+
+```md
+# example.com
+
+4 pages, from <https://example.com/sitemap.xml>
+
+## Contents
+
+- [Pages](#pages) (1)
+- [Docs](#docs) (3)
+
+## Pages
+
+- [Home](https://example.com/)
+
+## Docs
+
+- [Docs](https://example.com/docs/)
+- [Getting started](https://example.com/docs/getting-started)
+- **Api**
+  - [Convert](https://example.com/docs/api/convert)
+```
+
+Give it a sitemap, an index of sitemaps, or just the site, whose sitemap it then looks for. All pages in the
+sitemap are listed, and none has to be loaded, because names are made from the addresses. `--titles` loads
+the pages and uses their titles and descriptions. Without a sitemap it follows links, up to 50 pages or
+`--max-pages`. `--include`, `--exclude` and `--playwright` work as they do for `crawl`. From JavaScript:
+
+```js
+import { siteMap } from 'bloodstream/crawl'
+
+const { markdown, pages, errors } = await siteMap('https://example.com/', { titles: true })
+```
 
 ## Limits
 

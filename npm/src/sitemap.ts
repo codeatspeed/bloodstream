@@ -1,7 +1,7 @@
 // The map of a site: one Markdown list of links, nested the way the addresses are. And a site as one
 // document, which has such a list as its table of contents.
 import { destination } from './llms.js'
-import { demote, mapLinks, normal } from './text.js'
+import { demote, mapLinks } from './text.js'
 
 export interface MapEntry {
   url: string
@@ -126,23 +126,20 @@ export function renderSiteMap(entries: MapEntry[], source: string): string {
   return out
 }
 
-/** All pages in one document. Links between them, and the table of contents, stay inside it. */
-export function renderSingle(pages: { url: string; title: string; markdown: string }[], aliases: Map<string, string>, source: string, change: (url: string) => string | undefined): string {
+/**
+ * All pages in one document: how it begins, and then each page. Links between them, and the table of contents, stay
+ * inside it. `resolve` gives the page that an address leads to.
+ */
+export function singleDocument(pages: { url: string; title: string }[], source: string, image: (url: string) => string | undefined, resolve: (url: string) => string | undefined) {
   const ids = new Map(pages.map(({ url }, i) => [url, `#page-${i + 1}`]))
   const entries = tidy(pages).map(({ url, title }): Entry => ({ url, title, to: ids.get(url) }))
   const { root, prefix } = tree(entries)
-  let out = `# ${escape(new URL(pages[0]?.url ?? source).host + prefix)}\n\n${pageCount(pages.length)}, from <${source}>\n\n## Contents\n\n${inside(root)}`
-  for (const [i, { url, markdown }] of pages.entries()) {
-    const body = mapLinks(markdown, (to) => {
-      const image = change(to)
-      if (image) return image
-      try {
-        const page = normal(to).href
-        return ids.get(aliases.get(page) ?? page)
-      } catch { return undefined }
-    })
-    const [, own, rest] = /^# (.*)\n*([\s\S]*)$/.exec(body) ?? [undefined, undefined, body]
-    out += `\n---\n\n<a id="page-${i + 1}"></a>\n\n## ${own ?? escape(entries[i].title ?? url)}\n\n<${url}> · [Contents](#contents)\n\n${demote(rest)}`
+  return {
+    head: `# ${escape(new URL(pages[0]?.url ?? source).host + prefix)}\n\n${pageCount(pages.length)}, from <${source}>\n\n## Contents\n\n${inside(root)}`,
+    page(i: number, markdown: string): string {
+      const { url } = pages[i], body = mapLinks(markdown, to => image(to) ?? ids.get(resolve(to) ?? ''))
+      const [, own, rest] = /^# (.*)\n*([\s\S]*)$/.exec(body) ?? [undefined, undefined, body]
+      return `\n---\n\n<a id="page-${i + 1}"></a>\n\n## ${own ?? escape(entries[i].title ?? url)}\n\n<${url}> · [Contents](#contents)\n\n${demote(rest)}`
+    },
   }
-  return out
 }

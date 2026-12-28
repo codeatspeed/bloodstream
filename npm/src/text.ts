@@ -94,15 +94,30 @@ export function demote(markdown: string): string {
   }).join('\n')
 }
 
+/** Tells texts apart without keeping them. */
+export function mark(text: string): string {
+  let a = 0xdeadbeef, b = 0x41c6ce57
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i)
+    a = Math.imul(a ^ c, 2654435761)
+    b = Math.imul(b ^ c, 1597334677)
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909)
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909)
+  return `${text.length}:${(b >>> 0).toString(36)}-${(a >>> 0).toString(36)}`
+}
+
+/** No header or footer has more blocks than this. */
+const EDGE = 200
+
 /**
- * Drop the header and the footer that most pages share. Only what is at the start or the end of a page goes,
- * because a heading such as "Parameters" can be on every page and still belong there.
+ * Drops the header and the footer that most pages share. Every page has to be counted first. Only what is at the
+ * start or the end of a page goes, because a heading such as "Parameters" can be on every page and still belong there.
  */
-export function stripRepeated(pages: string[]): string[] {
-  if (pages.length < 3) return pages
-  const blocks = pages.map(page => page.trimEnd().split(/\n{2,}/)), times = new Map<string, number>()
-  for (const page of blocks) for (const block of new Set(page)) times.set(block, (times.get(block) ?? 0) + 1)
-  const repeated = (block: string) => times.get(block)! * 2 > pages.length
+export function stripper() {
+  const times = new Map<string, number>(), split = (page: string) => page.trimEnd().split(/\n{2,}/)
+  let pages = 0
+  const repeated = (block: string) => (times.get(mark(block)) ?? 0) * 2 > pages
   const fences = (block: string) => [...block.matchAll(/^[ \t>]*`{3,}/gm)].length
   /** How many of these blocks can go without cutting a code block in two. */
   const whole = (part: string[]) => {
@@ -110,14 +125,23 @@ export function stripRepeated(pages: string[]): string[] {
     for (const [i, block] of part.entries()) if ((open += fences(block)) % 2 === 0) most = i + 1
     return most
   }
-  return blocks.map((page, i) => {
-    let from = 0, to = page.length
-    while (from < to && repeated(page[from])) from++
-    // A page that is all header and footer is one of its own kind.
-    if (from === to) return pages[i]
-    while (to > from && repeated(page[to - 1])) to--
-    from = whole(page.slice(0, from))
-    to = page.length - whole(page.slice(to).reverse())
-    return `${page.slice(from, to).join('\n\n')}\n`
-  })
+  return {
+    count(page: string) {
+      const blocks = split(page), edges = blocks.length > 2 * EDGE ? [...blocks.slice(0, EDGE), ...blocks.slice(-EDGE)] : blocks
+      pages++
+      for (const block of new Set(edges.map(mark))) times.set(block, (times.get(block) ?? 0) + 1)
+    },
+    strip(text: string): string {
+      if (pages < 3) return text
+      const page = split(text)
+      let from = 0, to = page.length
+      while (from < to && repeated(page[from])) from++
+      // A page that is all header and footer is one of its own kind.
+      if (from === to) return text
+      while (to > from && repeated(page[to - 1])) to--
+      from = whole(page.slice(0, from))
+      to = page.length - whole(page.slice(to).reverse())
+      return `${page.slice(from, to).join('\n\n')}\n`
+    },
+  }
 }

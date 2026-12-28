@@ -48,7 +48,7 @@ test('follows links of the same site, breadth first', async () => {
   assert.ok(!log.includes('/no') && !log.includes('/comment') && !log.includes('/script') && !log.includes('/file.pdf'))
 })
 
-test('prefers the sitemap, also an index of compressed ones', async () => {
+test('begins with the sitemap, also an index of compressed ones', async () => {
   const site = await serve({ '/': '<a href=/unlisted>u</a>', '/one': 'one', '/two': 'two', '/unlisted': 'u', '/img.png': 'x' })
   const { base, log } = site
   Object.assign(site.pages, {
@@ -56,8 +56,8 @@ test('prefers the sitemap, also an index of compressed ones', async () => {
     '/maps/index.xml': `<sitemapindex><sitemap><loc>${base}/maps/a.xml.gz</loc></sitemap></sitemapindex>`,
     '/maps/a.xml.gz': gzipSync(`<urlset><url><loc>${base}/one</loc></url><url><loc> <![CDATA[${base}/two]]> </loc></url><url><loc>https://elsewhere.example/</loc></url><url><loc>${base}/img.png</loc></url></urlset>`),
   })
-  assert.deepEqual(urls(await crawlSite(base)), ['/', '/one', '/two'])
-  assert.ok(!log.includes('/unlisted') && !log.includes('/img.png'))
+  assert.deepEqual(urls(await crawlSite(base)), ['/', '/one', '/two', '/unlisted'])
+  assert.ok(!log.includes('/img.png'))
 })
 
 test('respects robots.txt', async () => {

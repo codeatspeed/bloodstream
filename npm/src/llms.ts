@@ -29,16 +29,23 @@ export function destination(url: string): string {
   return balanced && depth === 0 ? safe : safe.replace(/[()]/g, '\\$&')
 }
 
-export function generateLlmsTxt(entries: PageEntry[], options: LlmsOptions = {}): { llmsTxt: string; llmsFullTxt: string } {
-  const pages = entries.map(page => ({ ...page, title: page.title || heading(page.markdown) || page.url }))
-  const root = pages.find(page => page.url === 'index.md')
-  const site = options.title ?? (root ?? pages[0])?.title ?? 'Site', about = options.description ?? root?.description
-  let llmsTxt = `# ${site}\n\n${about ? `> ${about}\n\n` : ''}## Pages\n\n`, llmsFullTxt = ''
-  for (const { url, title, description, markdown } of pages) {
-    llmsTxt += `- [${title.replace(/[[\]]/g, '\\$&')}](${destination(url)})${description ? `: ${description}` : ''}\n`
-    if (llmsFullTxt) llmsFullTxt += '\n---\n\n'
-    // Pages that already open with their own heading do not need the title repeated.
-    llmsFullTxt += `<!-- ${url} -->\n\n${markdown.startsWith('# ') ? '' : `# ${title}\n\n`}${markdown}`
-  }
-  return { llmsTxt, llmsFullTxt }
+export const titleOf = (page: PageEntry) => page.title || heading(page.markdown) || page.url
+
+/** `llms.txt`. Of pages that have a title, it does not need the Markdown. */
+export function llmsIndex(pages: PageEntry[], options: LlmsOptions = {}): string {
+  const root = pages.find(page => page.url === 'index.md'), first = root ?? pages[0]
+  const site = options.title ?? (first ? titleOf(first) : 'Site'), about = options.description ?? root?.description
+  let out = `# ${site}\n\n${about ? `> ${about}\n\n` : ''}## Pages\n\n`
+  for (const page of pages) out += `- [${titleOf(page).replace(/[[\]]/g, '\\$&')}](${destination(page.url)})${page.description ? `: ${page.description}` : ''}\n`
+  return out
+}
+
+/** A page as `llms-full.txt` has it. */
+export function llmsEntry(page: PageEntry, first: boolean): string {
+  // Pages that already open with their own heading do not need the title repeated.
+  return `${first ? '' : '\n---\n\n'}<!-- ${page.url} -->\n\n${page.markdown.startsWith('# ') ? '' : `# ${titleOf(page)}\n\n`}${page.markdown}`
+}
+
+export function generateLlmsTxt(pages: PageEntry[], options: LlmsOptions = {}): { llmsTxt: string; llmsFullTxt: string } {
+  return { llmsTxt: llmsIndex(pages, options), llmsFullTxt: pages.map((page, i) => llmsEntry(page, i === 0)).join('') }
 }

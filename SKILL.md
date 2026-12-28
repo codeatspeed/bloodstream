@@ -47,9 +47,10 @@ It also reads a file or stdin.
   that site.
 - `--origin URL` makes relative links absolute. Only files and stdin need it.
 
-It does not run scripts. If the output is nearly empty, the page builds itself in the browser: add
-`--playwright`, and `--wait-for SELECTOR` if the content takes a while to appear. This needs
-`npm install playwright` in the current directory and `npx playwright install chromium`.
+It does not run scripts by itself. A page with almost no text is loaded again in a browser if Playwright is
+installed in the current directory. If it is not, stderr says so: run `npm install playwright` and
+`npx playwright install chromium`, and try again. `--playwright` always uses the browser, for pages where only a
+part is missing, and `--wait-for SELECTOR` waits for content that takes a while to appear.
 
 ## See what a site has
 
@@ -61,9 +62,10 @@ One Markdown document with the links of all pages, grouped by folder. The addres
 a sitemap or a feed.
 
 - `--search 'install linux'` lists only pages with all of these words in their address or title.
-- `--titles` loads every page for its title and description. It takes longer; without it, names are made from
-  the addresses.
+- It has what the sitemap lists and what the first page links to. If a page that should be there is missing, add
+  `--titles`: it loads every page, for its title and to follow its links. It takes longer.
 - Without a sitemap it follows links, up to 50 pages or `--max-pages`.
+- `--subdomains` and `--common-crawl` find more, as below.
 
 ## Convert a whole site
 
@@ -71,9 +73,14 @@ a sitemap or a feed.
 npx bloodstream crawl https://example.com/docs/ --out docs --include '/docs/**' --max-pages 200 --minimal
 ```
 
-It reads the sitemap, or follows links if there is none, respects `robots.txt`, and writes one Markdown
-file for each page, with `llms.txt` and `llms-full.txt`. Links between the pages lead to their files. It stops
-after 50 pages unless `--max-pages` says otherwise.
+It reads the sitemap, follows links, respects `robots.txt`, and writes one Markdown file for each page, with
+`llms.txt` and `llms-full.txt`. Links between the pages lead to their files. It stops after 50 pages unless
+`--max-pages` says otherwise.
+
+The last line says `complete`, or `not complete` with the number of pages that were found and left out, and the
+option to change. Tell the user when it is not complete. A long crawl writes a line about its progress to stderr
+every 10 seconds. If it is interrupted, or your command runs into a time limit, run the same command again: it goes
+on where it was.
 
 - `--single FILE` writes all pages into one document with a table of contents instead, and `--jsonl FILE`
   one JSON object for each page. `-` is stdout.
@@ -81,8 +88,12 @@ after 50 pages unless `--max-pages` says otherwise.
 - `--include GLOB` and `--exclude GLOB` choose pages by path here, not elements. Both may be repeated.
 - `--update` loads only what changed since the last run with `--update` in the same `--out`.
 - `--images` saves the images too. `--strip-repeated` drops headers and footers that `--minimal` leaves.
-- `--depth N` limits how many links it follows from the start, and `--delay SECONDS` is for sites that answer
-  with errors when asked too fast. `--header`, `--playwright` and `--wait-for` work as for one page.
+- `--subdomains` also takes pages from, for example, `docs.example.com` when the address is `example.com`.
+- `--common-crawl` also looks for pages in a public archive of the web, for sites without a sitemap or with pages
+  that nothing links to. It tells that archive the name of the site, so do not use it for private ones.
+- `--sitemap-only` does not follow links, and `--depth N` limits how many it follows from the start.
+- `--delay SECONDS` is for sites that answer with errors when asked too fast. `--header`, `--playwright` and
+  `--wait-for` work as for one page.
 
 For HTML files you already have:
 

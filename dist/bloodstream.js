@@ -365,28 +365,30 @@ function destination(url) {
   const safe = url.replace(/[\0- <>]/g, (c) => c <= " " ? "%20" : c === "<" ? "%3C" : "%3E");
   return balanced && depth === 0 ? safe : safe.replace(/[()]/g, "\\$&");
 }
-function generateLlmsTxt(entries, options = {}) {
-  const pages = entries.map((page) => ({ ...page, title: page.title || heading(page.markdown) || page.url }));
-  const root = pages.find((page) => page.url === "index.md");
-  const site = options.title ?? (root ?? pages[0])?.title ?? "Site", about = options.description ?? root?.description;
-  let llmsTxt = `# ${site}
+var titleOf = (page) => page.title || heading(page.markdown) || page.url;
+function llmsIndex(pages, options = {}) {
+  const root = pages.find((page) => page.url === "index.md"), first = root ?? pages[0];
+  const site = options.title ?? (first ? titleOf(first) : "Site"), about = options.description ?? root?.description;
+  let out = `# ${site}
 
 ${about ? `> ${about}
 
 ` : ""}## Pages
 
-`, llmsFullTxt = "";
-  for (const { url, title, description, markdown } of pages) {
-    llmsTxt += `- [${title.replace(/[[\]]/g, "\\$&")}](${destination(url)})${description ? `: ${description}` : ""}
 `;
-    if (llmsFullTxt) llmsFullTxt += "\n---\n\n";
-    llmsFullTxt += `<!-- ${url} -->
+  for (const page of pages) out += `- [${titleOf(page).replace(/[[\]]/g, "\\$&")}](${destination(page.url)})${page.description ? `: ${page.description}` : ""}
+`;
+  return out;
+}
+function llmsEntry(page, first) {
+  return `${first ? "" : "\n---\n\n"}<!-- ${page.url} -->
 
-${markdown.startsWith("# ") ? "" : `# ${title}
+${page.markdown.startsWith("# ") ? "" : `# ${titleOf(page)}
 
-`}${markdown}`;
-  }
-  return { llmsTxt, llmsFullTxt };
+`}${page.markdown}`;
+}
+function generateLlmsTxt(pages, options = {}) {
+  return { llmsTxt: llmsIndex(pages, options), llmsFullTxt: pages.map((page, i) => llmsEntry(page, i === 0)).join("") };
 }
 
 // src/browser.ts

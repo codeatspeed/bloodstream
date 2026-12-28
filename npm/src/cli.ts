@@ -30,21 +30,22 @@ function parse(args: string[]) {
         ...Object.fromEntries(FLAGS.map(name => [name, { type: 'boolean' as const }])),
         ...Object.fromEntries(TEXT.map(name => [name, { type: 'string' as const, multiple: true as const, ...(name === 'output' && { short: 'o' }) }])),
         // Only for addresses, which the native program cannot load.
-        header: { type: 'string', multiple: true }, playwright: { type: 'boolean' }, 'wait-for': { type: 'string' },
+        header: { type: 'string', multiple: true }, playwright: { type: 'boolean' }, 'no-playwright': { type: 'boolean' }, 'wait-for': { type: 'string' },
       },
     })
   } catch {
     throw usage('invalid arguments')
   }
-  const { header, playwright, 'wait-for': waitFor, ...rest } = parsed.values as { header?: string[]; playwright?: boolean; 'wait-for'?: string }
-  if ((header || playwright || waitFor !== undefined) && !ADDRESS.test(parsed.positionals[0] ?? '')) throw usage('invalid arguments')
+  const { header, playwright, 'no-playwright': plain, 'wait-for': waitFor, ...rest } = parsed.values as { header?: string[]; playwright?: boolean; 'no-playwright'?: boolean; 'wait-for'?: string }
+  if ((header || playwright || plain || waitFor !== undefined) && !ADDRESS.test(parsed.positionals[0] ?? '')) throw usage('invalid arguments')
   if (waitFor !== undefined && !playwright) throw usage('--wait-for needs --playwright')
+  if (playwright && plain) throw usage('--playwright and --no-playwright do not go together')
   // A flag may be repeated, a value may not.
   const given = Object.entries(rest as Record<string, string[] | boolean>)
   if (parsed.positionals.length > 1 || given.some(([, value]) => Array.isArray(value) && value.length > 1)) throw usage('invalid arguments')
   const values = Object.fromEntries(given.map(([name, value]) => [name, Array.isArray(value) ? value[0] : value])) as Partial<Record<typeof TEXT[number], string> & Record<typeof FLAGS[number], boolean>>
   if (values.split !== undefined && !/^\d+$/.test(values.split)) throw usage('invalid arguments')
-  return { ...values, header, playwright, 'wait-for': waitFor, file: parsed.positionals[0] ?? '-' }
+  return { ...values, header, playwright: playwright || (!plain && 'auto' as const), 'wait-for': waitFor, file: parsed.positionals[0] ?? '-' }
 }
 
 async function convertOne(args: string[]): Promise<void> {
@@ -66,6 +67,7 @@ async function convertOne(args: string[]): Promise<void> {
       throw webFailure(error, cli.file)
     }
     options.origin ??= page.url
+    if (page.problem) console.error(`this page has almost no text, perhaps because it needs scripts: ${page.problem}`)
     input = (async function* () { yield Buffer.from(page.html) })()
   } else input = cli.file === '-' ? process.stdin : createReadStream(cli.file)
   const read = async function* () {

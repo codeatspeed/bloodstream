@@ -1,17 +1,22 @@
-// Loading pages: with `fetch`, or in a browser with Playwright when asked to.
+// Loading pages: with `fetch`, or in a browser with Playwright.
+import { convert } from 'bloodstream'
 
 export interface WebOptions {
   /** Milliseconds for one page. Default: 30,000. */
   timeout?: number
   /** Sent with every request to the site, and to no other: a cookie, `authorization`, `user-agent`. */
   headers?: Record<string, string>
-  /** Load pages in a browser, for sites that build themselves with scripts. Needs `playwright`. */
-  playwright?: boolean
+  /**
+   * Load pages in a browser, for sites that build themselves with scripts. Needs `playwright`. `'auto'` does this
+   * only for pages that have almost no text without it, and does without where there is no Playwright.
+   */
+  playwright?: boolean | 'auto'
   /** With `playwright`: wait until this selector matches something. */
   waitFor?: string
   signal?: AbortSignal
 }
 
+export type Failures = { url: string; reason: string }[]
 export type Get = (url: string, accept?: string, extra?: Record<string, string>) => Promise<Response>
 
 /** What a server said about a version of a page, to ask later whether there is a newer one. */
@@ -23,7 +28,8 @@ export interface Loaded extends Validators {
   html: string
   unchanged?: boolean
 }
-export interface Loader { load(url: string, known?: Validators): Promise<Loaded>; close(): Promise<void> }
+/** `text` is for a browser: how many characters to wait for, but not for long. */
+export interface Loader { load(url: string, known?: Validators, text?: number): Promise<Loaded>; close(): Promise<void> }
 
 const USER_AGENT = 'bloodstream-crawl (+https://github.com/codeatspeed/bloodstream)'
 const HTML = 'text/html,application/xhtml+xml'
@@ -132,6 +138,7 @@ interface Browser {
       goto(url: string, options: object): Promise<{ ok(): boolean; status(): number } | null>
       waitForLoadState(state: string, options: object): Promise<void>
       waitForSelector(selector: string, options: object): Promise<unknown>
+      waitForFunction(script: string, argument: undefined, options: object): Promise<unknown>
       content(): Promise<string>; url(): string; close(): Promise<void>
     }>
   }>
@@ -155,7 +162,7 @@ export async function withPlaywright({ timeout = 30_000, headers, waitFor }: Web
     await context.route(url => trusted(url, start), route => route.continue({ headers: { ...route.request().headers(), ...own } }))
   }
   return {
-    async load(url) {
+    async load(url, _known, text) {
       const page = await context.newPage()
       try {
         const response = await page.goto(url, { waitUntil: 'load', timeout })
@@ -163,6 +170,7 @@ export async function withPlaywright({ timeout = 30_000, headers, waitFor }: Web
         if (waitFor) await page.waitForSelector(waitFor, { timeout, state: 'attached' })
         // Many pages never go quiet; what is there after a while has to do.
         await page.waitForLoadState('networkidle', { timeout: Math.min(timeout, 5000) }).catch(() => {})
+        if (text) await page.waitForFunction(`document.body.innerText.trim().length > ${text}`, undefined, { timeout: Math.min(timeout, 3000) }).catch(() => {})
         if (!allowed(page.url())) throw new Error(`redirects to ${page.url()}`)
         return { url: page.url(), html: await page.content() }
       } finally {
@@ -174,14 +182,71 @@ export async function withPlaywright({ timeout = 30_000, headers, waitFor }: Web
 }
 
 /** Load one page, wherever it redirects to. */
-export async function fetchPage(address: string, options: WebOptions = {}): Promise<{ url: string; html: string }> {
+export async function fetchPage(address: string, options: WebOptions = {}): Promise<FetchedPage> {
   const start = new URL(address)
   if (!/^https?:$/.test(start.protocol)) throw new TypeError('the address must start with http:// or https://')
-  const loader = options.playwright ? await withPlaywright(options, start, () => true) : withFetch(client(options, start), () => true)
+  const loader = options.playwright === true ? await withPlaywright(options, start, () => true) : withFetch(client(options, start), () => true)
+  const renderer = options.playwright === 'auto' ? withRenderer(options, start, () => true) : undefined
   try {
-    const { url, html } = await loader.load(start.href)
-    return { url, html }
+    const loaded = await loader.load(start.href), { url, html } = await renderer?.complete(loaded) ?? loaded
+    return { url, html, rendered: options.playwright === true || !!renderer?.rendered, ...(renderer?.problem && { problem: renderer.problem }) }
   } finally {
-    await loader.close()
+    await Promise.all([loader.close(), renderer?.close()])
   }
+}
+
+export interface FetchedPage {
+  /** Address, after redirects. */
+  url: string
+  html: string
+  /** Whether a browser made it. */
+  rendered: boolean
+  /** The page has almost no text without its scripts, and this is why no browser could be used. */
+  problem?: string
+}
+
+/** Pages with less text than this, in characters, may be waiting for their scripts. */
+const LITTLE = 200
+
+/** Loads pages again in a browser where they have almost no text without their scripts. It starts when the first one does. */
+export function withRenderer(options: WebOptions, start: URL, allowed: (url: string) => boolean) {
+  const textOf = (html: string) => convert(html, { links: false }).markdown.trim().length
+  const links = (html: string) => html.split(/<a\s/i).length
+  let browser: Promise<Loader | undefined> | undefined, tries = 0
+  const renderer = {
+    /** Pages that a browser made. */
+    rendered: 0,
+    /** Pages that needed one, where there was none. */
+    missed: 0,
+    /** Why there was none. */
+    problem: undefined as string | undefined,
+    /** With `menu`, a page also needs a browser if it has text and no links. */
+    async complete(loaded: Loaded, menu = false): Promise<Loaded> {
+      if (loaded.unchanged || !/<script[\s>]/i.test(loaded.html)) return loaded
+      const before = textOf(loaded.html)
+      // On some sites pages are just short.
+      if ((before >= LITTLE && !menu) || (tries >= 3 && !renderer.rendered)) return loaded
+      browser ??= withPlaywright(options, start, allowed).catch((error: Error) => {
+        renderer.problem = error.message.split('\n')[0]
+        return undefined
+      })
+      const loader = await browser
+      if (!loader) {
+        renderer.missed++
+        return loaded
+      }
+      tries++
+      try {
+        const shown = await loader.load(loaded.url, undefined, LITTLE)
+        if (textOf(shown.html) < before + 50 && !(menu && links(shown.html) > links(loaded.html))) return loaded
+        renderer.rendered++
+        return shown
+      } catch {
+        options.signal?.throwIfAborted()
+        return loaded
+      }
+    },
+    close: async () => { await (await browser)?.close() },
+  }
+  return renderer
 }

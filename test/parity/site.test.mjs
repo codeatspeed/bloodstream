@@ -122,14 +122,14 @@ test('an update loads only what changed', async () => {
   assert.match(second.stdout, new RegExp(`^1 new, 1 changed, 2 unchanged\nno longer on the site, and its file is left as it is: ${site.base}/c\n`))
   assert.match(second.stderr, /\/b: HTTP 500/)
   // The links of the page that did not change are followed all the same, and the image is not loaded again.
-  assert.deepEqual(site.asked().filter(url => !/robots|sitemap/.test(url)), ['/', '/', '/a', '/b', '/c', '/d'])
+  assert.deepEqual(site.asked().filter(url => !/robots|sitemap/.test(url)).sort(), ['/', '/', '/a', '/b', '/c', '/d'])
   assert.deepEqual(['index', 'a', 'b', 'c', 'd'].map(name => read('up', `${name}.md`)), ['[a](a.md)[b](b.md)[c](https://c.invalid)![](images/p.png)\n'.replace('https://c.invalid', `${site.base}/c`), 'second [d](d.md)\n', 'no tag\n', 'c\n', 'new\n'])
 
   // A limit does not make pages disappear, other options start again, and so does a broken file.
   assert.ok(!(await run('crawl', site.base, '--out', 'up', '--update', '--max-pages', '1')).stdout.includes('no longer'))
   assert.match((await run('crawl', site.base, '--out', 'up', '--update', '--no-links')).stdout, /^3 new, 0 changed, 0 unchanged/)
-  writeFileSync(join(dir, 'up/.bloodstream.json'), '{')
-  assert.match((await update()).stderr, /cannot be read/)
+  writeFileSync(join(dir, 'up/.bloodstream.jsonl'), '{')
+  assert.match((await update()).stdout, /^3 new, 0 changed, 0 unchanged/)
 })
 
 test('limits: tokens, clicks, delay, and no sitemap', async () => {
@@ -154,7 +154,9 @@ test('limits: tokens, clicks, delay, and no sitemap', async () => {
   assert.ok(Date.now() - from >= 300)
   const seen = []
   await crawlSite(base, { onProgress: p => seen.push(p) })
-  assert.deepEqual([seen.length, seen.at(-1).done, seen.at(-1).total], [4, 4, 4])
+  const pages = seen.filter(p => p.phase === 'pages')
+  assert.deepEqual([pages.length, pages.at(-1).done, pages.at(-1).total], [4, 4, 4])
+  assert.deepEqual([...new Set(seen.map(p => p.phase))], ['sitemaps', 'pages', 'writing'])
 })
 
 test('feeds and text files are sitemaps too, and a map can be searched', async () => {

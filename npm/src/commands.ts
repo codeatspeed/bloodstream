@@ -1,28 +1,38 @@
 // The commands that load pages from the web: `crawl` and `sitemap`. The native program has neither.
-import { existsSync } from 'node:fs'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { type FileHandle, mkdir, open, writeFile } from 'node:fs/promises'
+import { basename, dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { type CrawlCache, type CrawlResult, crawlSite, siteMap, type SiteOptions } from 'bloodstream/crawl'
+import { type CrawledPage, type CrawlResult, crawlSite, siteMap, type SiteMapResult, type SiteOptions } from 'bloodstream/crawl'
+import { progress } from './progress.js'
+import { openStore } from './store.js'
 
 declare const VERSION: string
 
 const LOADING = `  --include GLOB      only these paths, as in '/docs/**'; may be repeated
   --exclude GLOB      not these paths; may be repeated
-  --depth N           when following links: at most N clicks from the start
-  --no-sitemap        follow links even if there is a sitemap
+  --subdomains        pages on subdomains too, such as docs.example.com
+  --common-crawl      look for pages in the index of commoncrawl.org too, which
+                      learns the name of the site
+  --sitemap-only      only pages in the sitemap; do not follow links
+  --no-sitemap        only follow links; do not look for a sitemap
+  --depth N           at most N clicks from the start or from the sitemap
   --concurrency N     pages to load at the same time (default: 8)
   --delay SECONDS     wait between pages; robots.txt can ask for more
   --header 'N: V'     send this header to the site, such as a cookie; may be repeated
-  --playwright        load pages in a browser, for sites that need scripts
+  --playwright        load all pages in a browser. Without it, only those that
+                      have almost no text, if Playwright is installed
+  --no-playwright     never use a browser
   --wait-for SELECTOR with --playwright: wait until this is on the page
+  --quiet             do not show how far it is
   -h, --help          show this help
 `
 
 const CRAWL_HELP = `usage: bloodstream crawl <URL> [OPTIONS]
 
-Convert the pages of a site. They come from its sitemap, or from its links where
-it has none. URL can also be a sitemap or a feed. robots.txt is respected.
+Convert the pages of a site. They come from its sitemap and from its links. URL
+can also be a sitemap or a feed, and then only the pages in it are used.
+robots.txt is respected. A crawl that is interrupted goes on where it was when
+you run the same command again within a day.
 
 What to write; - as FILE is stdout:
   --out DIR           a file for each page, with llms.txt and llms-full.txt
@@ -33,6 +43,7 @@ What to write; - as FILE is stdout:
   --absolute-links    let links in the files of --out lead to the site, not to
                       the files of other pages
   --update            load only what changed since the last --update in --out
+  --restart           do not go on with a crawl that was interrupted
 
 What to keep:
   --minimal           drop page chrome and minimise LLM tokens
@@ -48,13 +59,16 @@ ${LOADING}`
 const SITEMAP_HELP = `usage: bloodstream sitemap <URL> [OPTIONS]
 
 Write one Markdown document with a link to every page of a site, grouped by
-folder, with a table of contents. URL is a sitemap, a feed, or any page of the
-site. Where there is no sitemap, it follows links. robots.txt is respected.
+folder, with a table of contents. They come from its sitemap and from the links
+of the first page, or from the links of all pages where it has no sitemap. URL
+can also be a sitemap or a feed, and then only the pages in it are listed.
+robots.txt is respected.
   -o, --output FILE   write to FILE instead of stdout
-  --titles            load every page for its title and description; without it,
-                      names are made from the addresses
+  --titles            load every page for its title, description and links;
+                      without it, names are made from the addresses
   --search WORDS      only pages with all of these words in address or title
-  --max-pages N       default: all in the sitemap, or 50 when following links
+  --max-pages N       default: all, or 50 when following links; with --titles
+                      twice as many as the sitemap lists
 ${LOADING}`
 
 /** What the user did wrong (2), or what went wrong (1). */
@@ -68,8 +82,8 @@ const text = { type: 'string' as const }, flag = { type: 'boolean' as const }, t
 const help = { ...flag, short: 'h' }
 /** What `crawl` and `sitemap` have in common. */
 const SITE = {
-  'max-pages': text, concurrency: text, depth: text, delay: text, include: texts, exclude: texts, header: texts,
-  playwright: flag, 'wait-for': text, 'no-sitemap': flag, help,
+  'max-pages': text, concurrency: text, depth: text, delay: text, include: texts, exclude: texts, header: texts, subdomains: flag, 'common-crawl': flag,
+  playwright: flag, 'no-playwright': flag, 'wait-for': text, 'no-sitemap': flag, 'sitemap-only': flag, quiet: flag, help,
 }
 
 /** `parseArgs`, with an error that says which command it was. */
@@ -95,12 +109,14 @@ export function parseHeaders(given: string[] | undefined): Record<string, string
 
 interface SiteValues {
   'max-pages'?: string; concurrency?: string; depth?: string; delay?: string; include?: string[]; exclude?: string[]; header?: string[]
-  playwright?: boolean; 'wait-for'?: string; 'no-sitemap'?: boolean
+  subdomains?: boolean; 'common-crawl'?: boolean; playwright?: boolean; 'no-playwright'?: boolean; 'wait-for'?: string
+  'no-sitemap'?: boolean; 'sitemap-only'?: boolean
 }
 
 function siteOptions(values: SiteValues): SiteOptions & { maxPages?: number } {
   if (values.delay !== undefined && !/^\d+(\.\d+)?$/.test(values.delay)) throw new Failure('--delay needs a number of seconds', 2)
   if (values['wait-for'] !== undefined && !values.playwright) throw new Failure('--wait-for needs --playwright', 2)
+  for (const [a, b] of [['playwright', 'no-playwright'], ['sitemap-only', 'no-sitemap']] as const) if (values[a] && values[b]) throw new Failure(`--${a} and --${b} do not go together`, 2)
   return {
     maxPages: whole('max-pages', values['max-pages']),
     concurrency: whole('concurrency', values.concurrency),
@@ -109,9 +125,11 @@ function siteOptions(values: SiteValues): SiteOptions & { maxPages?: number } {
     include: values.include,
     exclude: values.exclude,
     headers: parseHeaders(values.header),
-    playwright: values.playwright,
+    subdomains: values.subdomains,
+    commonCrawl: values['common-crawl'],
+    playwright: values.playwright || (!values['no-playwright'] && 'auto'),
     waitFor: values['wait-for'],
-    sitemap: !values['no-sitemap'],
+    sitemap: values['sitemap-only'] ? 'only' : !values['no-sitemap'],
   }
 }
 
@@ -127,25 +145,6 @@ export function webFailure(error: unknown, address: string): Failure {
   return new Failure(cause instanceof Error ? `cannot reach ${address}: ${cause.message || (cause as NodeJS.ErrnoException).code}` : message, 1)
 }
 
-/** One line on the terminal that says how far it is. Nothing where stderr goes to a file or another program. */
-function progressLine() {
-  const { stderr } = process, on = stderr.isTTY
-  const clear = () => { if (on) stderr.write('\r\u001b[K') }
-  return {
-    clear,
-    show({ done, total, url }: { done: number; total: number; url: string }) {
-      if (!on) return
-      const line = `${done}/${total}  ${url}`
-      stderr.write(`\r\u001b[K${line.slice(0, Math.max(10, (stderr.columns ?? 80) - 1))}`)
-    },
-    /** A message that stays. */
-    say(line: string) {
-      clear()
-      console.error(line)
-    },
-  }
-}
-
 async function write(file: string, content: string | Uint8Array): Promise<void> {
   if (file === '-') return print(content as string)
   try {
@@ -154,15 +153,46 @@ async function write(file: string, content: string | Uint8Array): Promise<void> 
   } catch { throw new Failure(`cannot write ${file}`, 1) }
 }
 
-const counted = (n: number, one: string) => `${n.toLocaleString('en')} ${one}${n === 1 ? '' : 's'}`
+/** A file that is written in parts. It is only opened when the first one comes. */
+function parts(file: string) {
+  let handle: FileHandle | undefined
+  return {
+    async write(part: string) {
+      if (file === '-') return print(part)
+      try {
+        if (!handle) {
+          await mkdir(dirname(file), { recursive: true })
+          handle = await open(file, 'w')
+        }
+        await handle.writeFile(part)
+      } catch { throw new Failure(`cannot write ${file}`, 1) }
+    },
+    close: () => handle?.close(),
+  }
+}
+
+const counted = (n: number, one: string) => `${n.toLocaleString('en')} ${one}${n === 1 ? '' : one.endsWith('s') ? 'es' : 's'}`
+
+/** Whether that was everything, and if not, how to get more. */
+function completeness({ limit, left, errors }: Pick<CrawlResult, 'limit' | 'left' | 'errors'>): string {
+  const more = left ? `at least ${counted(left, 'more page')} ${left === 1 ? 'was' : 'were'} found and left out` : 'there may be more'
+  if (limit === 'pages') return `not complete: ${more} (--max-pages)`
+  if (limit === 'tokens') return `not complete: ${more} (--max-tokens)`
+  if (limit === 'depth') return `not complete: ${more} (--depth)`
+  return errors.length ? `complete, except for ${counted(errors.length, 'address')} that could not be loaded` : 'complete: no page that was found is left out'
+}
+
+const browserHint = ({ unrendered }: Pick<CrawlResult, 'unrendered'>) => unrendered
+  ? `${counted(unrendered.pages, 'page')} had almost no text, perhaps because ${unrendered.pages === 1 ? 'it needs' : 'they need'} scripts: ${unrendered.reason}`
+  : undefined
 
 export async function sitemap(args: string[]): Promise<void> {
   const { values, positionals } = understand('sitemap', () => parseArgs({
     args, allowPositionals: true, options: { ...SITE, output: { ...text, short: 'o' }, titles: flag, search: text },
   }))
   if (values.help) return print(SITEMAP_HELP)
-  const address = siteAddress('sitemap', positionals), options = siteOptions(values), line = progressLine()
-  let result
+  const address = siteAddress('sitemap', positionals), options = siteOptions(values), line = progress(values.quiet)
+  let result: SiteMapResult
   try {
     result = await siteMap(address, {
       ...options,
@@ -174,38 +204,25 @@ export async function sitemap(args: string[]): Promise<void> {
   } catch (error) {
     throw webFailure(error, address)
   } finally {
-    line.clear()
+    line.stop()
   }
-  const { markdown, pages } = result
-  if (!pages.length) throw new Failure('found no pages', 1)
+  const { markdown, pages, unchecked } = result
   // Not part of the document, but whoever reads it should know that it may not be complete.
-  if (!result.sitemap) console.error(`no sitemap lists these pages; they were found by following links, up to ${options.maxPages ?? 50} (--max-pages)`)
+  const hint = browserHint(result)
+  if (hint) line.say(hint)
+  if (!pages.length) throw new Failure('found no pages', 1)
+  if (!result.sitemap) line.say('no sitemap lists these pages; they were found by following links')
+  if (result.limit) line.say(completeness(result))
+  if (unchecked) line.say(`${counted(unchecked, 'page')} ${unchecked === 1 ? 'is' : 'are'} only known from Common Crawl and may be gone; --titles checks that`)
   await write(values.output ?? '-', markdown)
   if (values.output !== undefined && values.output !== '-') await print(`wrote ${counted(pages.length, 'link')} to ${values.output}\n`)
-}
-
-const STATE = '.bloodstream.json'
-
-/** What the last `--update` left in `out`, if it was made with the same `options`. */
-async function readState(out: string, options: string): Promise<CrawlCache> {
-  const none = { pages: new Map(), images: new Map() }
-  let file
-  try { file = await readFile(join(out, STATE), 'utf8') } catch { return none }
-  try {
-    const state = JSON.parse(file)
-    if (state.options !== options) return none
-    return { pages: new Map(state.pages), images: new Map((state.images as [string, string][]).filter(([, path]) => existsSync(join(out, path)))) }
-  } catch {
-    console.error(`${join(out, STATE)} cannot be read, so all pages are loaded again`)
-    return none
-  }
 }
 
 export async function crawl(args: string[]): Promise<void> {
   const { values, positionals } = understand('crawl', () => parseArgs({
     args, allowPositionals: true,
     options: {
-      ...SITE, out: text, single: text, jsonl: text, images: flag, 'absolute-links': flag, update: flag,
+      ...SITE, out: text, single: text, jsonl: text, images: flag, 'absolute-links': flag, update: flag, restart: flag,
       minimal: flag, 'strip-repeated': flag, 'no-links': flag, frontmatter: flag, 'max-tokens': text,
     },
   }))
@@ -218,34 +235,58 @@ export async function crawl(args: string[]): Promise<void> {
   if (single === '-' && jsonl === '-') throw new Failure('only one of --single and --jsonl can go to stdout', 2)
   const out = resolve(values.out ?? new URL(address).hostname), images = files ? out : dirname(resolve(single ?? '.'))
 
-  const minimal = values.minimal, links = !values['no-links'], line = progressLine()
-  const made = JSON.stringify([VERSION, address, !!minimal, links, shared.include, shared.exclude]), cache = values.update ? await readState(out, made) : undefined
+  const minimal = values.minimal, links = !values['no-links'], line = progress(values.quiet)
+  // Next to what is written. Where that is only stdout, there is no place for it.
+  const file = [single, jsonl].find(name => name !== undefined && name !== '-')
+  const state = files ? join(out, '.bloodstream.jsonl') : file && join(dirname(resolve(file)), `.${basename(file)}.bloodstream.jsonl`)
+  const made = JSON.stringify([VERSION, address, !!minimal, links, shared.include, shared.exclude, shared.subdomains, shared.playwright, shared.sitemap])
+  const store = state ? await openStore(state, made, { update: !!values.update, restart: !!values.restart, images }) : undefined
+  if (store?.resumed) line.say(`going on with a crawl that was interrupted: ${counted(store.resumed, 'page')} ${store.resumed === 1 ? 'is' : 'are'} there already (--restart to begin again)`)
+
+  const stop = new AbortController(), interrupt = () => stop.abort()
+  process.once('SIGINT', interrupt).once('SIGTERM', interrupt)
+  const full = files ? parts(join(out, 'llms-full.txt')) : undefined, whole_ = single !== undefined ? parts(single) : undefined, lines = jsonl !== undefined ? parts(jsonl) : undefined
   let result: CrawlResult
   try {
     result = await crawlSite(address, {
-      ...shared, minimal, links, maxTokens, cache,
+      ...shared, minimal, links, maxTokens, store,
+      signal: stop.signal,
       stripRepeated: values['strip-repeated'],
       single: single !== undefined,
       localLinks: files && !values['absolute-links'],
       onImage: values.images ? (path, bytes) => write(join(images, path), bytes) : undefined,
+      async onPage(page: CrawledPage) {
+        const { url, title, description, tokens, markdown } = page
+        if (files) await write(join(out, page.path), (values.frontmatter ? page.frontmatter : '') + (page.local ?? markdown))
+        await lines?.write(`${JSON.stringify({ url, title, description, tokens, markdown })}\n`)
+      },
+      onText: (document, part) => (document === 'full' ? full : whole_)?.write(part),
       onProgress: line.show,
       onError: (url, reason) => line.say(`skipped ${url}: ${reason}`),
     })
+    if (result.pages.length) {
+      if (files) await write(join(out, 'llms.txt'), result.llmsTxt)
+      await store?.finish(!!values.update)
+    } else await store?.close()
   } catch (error) {
-    throw error instanceof Failure ? error : webFailure(error, address)
+    line.stop()
+    await store?.close()
+    const again = store?.size() ? `. ${counted(store.size(), 'page')} ${store.size() === 1 ? 'is' : 'are'} kept: run the same command again to go on` : ''
+    if (stop.signal.aborted) throw new Failure(`interrupted${again}`, 130)
+    const failure = error instanceof Failure ? error : webFailure(error, address)
+    throw new Failure(failure.message + again, failure.code)
   } finally {
-    line.clear()
+    line.stop()
+    process.off('SIGINT', interrupt).off('SIGTERM', interrupt)
+    await Promise.all([full?.close(), whole_?.close(), lines?.close()])
   }
-  const { pages } = result, tokens = pages.reduce((n, page) => n + page.tokens, 0)
-  if (!pages.length) throw new Failure(result.cache.pages.size ? `no page fits in ${maxTokens} tokens` : 'found no pages', 1)
+  const { pages } = result, tokens = pages.reduce((n, page) => n + page.tokens, 0), hint = browserHint(result)
+  if (hint) line.say(hint)
+  if (!pages.length) throw new Failure(result.limit === 'tokens' ? `no page fits in ${maxTokens} tokens` : 'found no pages', 1)
 
   const report: string[] = []
   if (files) {
-    for (const page of pages) await write(join(out, page.path), (values.frontmatter ? page.frontmatter : '') + (page.local ?? page.markdown))
-    await write(join(out, 'llms.txt'), result.llmsTxt)
-    await write(join(out, 'llms-full.txt'), result.llmsFullTxt)
-    if (cache) {
-      await write(join(out, STATE), JSON.stringify({ options: made, pages: [...result.cache.pages], images: [...result.cache.images] }))
+    if (values.update) {
       const of = (change: string) => pages.filter(page => page.change === change).length
       report.push(`${of('new')} new, ${of('changed')} changed, ${of('unchanged')} unchanged`)
       // The files stay: they may have been edited, and the site may only be broken for now.
@@ -253,15 +294,12 @@ export async function crawl(args: string[]): Promise<void> {
     }
     report.push(`wrote ${counted(pages.length, 'page')}, llms.txt and llms-full.txt to ${out} (about ${counted(tokens, 'token')})`)
   }
-  if (single !== undefined) {
-    await write(single, result.single!)
-    report.push(`wrote ${counted(pages.length, 'page')} to ${single} (about ${counted(tokens, 'token')})`)
-  }
-  if (jsonl !== undefined) {
-    await write(jsonl, pages.map(({ url, title, description, tokens, markdown }) => `${JSON.stringify({ url, title, description, tokens, markdown })}\n`).join(''))
-    report.push(`wrote ${counted(pages.length, 'page')} to ${jsonl}`)
-  }
-  if (values.images) report.push(`saved ${counted(result.cache.images.size, 'image')} in ${join(images, 'images')}`)
+  if (single !== undefined) report.push(`wrote ${counted(pages.length, 'page')} to ${single} (about ${counted(tokens, 'token')})`)
+  if (jsonl !== undefined) report.push(`wrote ${counted(pages.length, 'page')} to ${jsonl}`)
+  if (values.images) report.push(`saved ${counted(result.images, 'image')} in ${join(images, 'images')}`)
+  if (result.rendered) report.push(`${counted(result.rendered, 'page')} needed a browser`)
+  if (result.merged) report.push(`left out ${counted(result.merged, 'duplicate page')}`)
+  report.push(completeness(result))
   if (maxTokens !== undefined) report.unshift(...pages.map(page => `${page.tokens.toLocaleString('en').padStart(9)}  ${page.url}`))
   const said = `${report.join('\n')}\n`
   if (single === '-' || jsonl === '-') process.stderr.write(said)

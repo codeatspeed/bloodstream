@@ -51,7 +51,8 @@ WASM.
 
 ## Limits
 
-It does not run scripts: load pages that build themselves in the browser with `--playwright`. It is built in a
+It does not run scripts itself: pages that build themselves in the browser need Playwright, which it uses where it is
+installed. It is built in a
 pre-alpha language, so expect rough edges. [All limits](https://codeatspeed.github.io/bloodstream/guide/#limits)
 
 MIT

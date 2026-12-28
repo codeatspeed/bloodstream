@@ -227,10 +227,14 @@ From a site that is online, with the npm package:
 npx bloodstream crawl https://example.com/docs/ --include '/docs/**' --max-pages 50 --out docs
 ```
 
-It reads the sitemap, or follows links if there is none, stays on the site, and respects `robots.txt`.
-`--include` and `--exclude` are paths here, where `*` stays within one part of a path and `**` does not.
-The address can also be that of a sitemap, of an RSS or Atom feed, or of a text file with one address on each
-line.
+It reads the sitemap and follows links, because sitemaps are often old or have gaps. It stays on the site and
+respects `robots.txt`. `--include` and `--exclude` are paths here, where `*` stays within one part of a path and
+`**` does not. The address can also be that of a sitemap, of an RSS or Atom feed, or of a text file with one
+address on each line, and then only the pages in it are used.
+
+At the end it says whether that was everything, or how many more pages it found and which option left them out.
+Until then it shows how far it is: a line that moves on a terminal, and a new line every 10 seconds in a log.
+`--quiet` turns that off.
 
 What it writes:
 
@@ -250,12 +254,30 @@ What it loads:
 | --- | --- |
 | `--max-pages N` | At most this many pages. Default: 50 |
 | `--max-tokens N` | Pages with about this many tokens together, so that they fit a model. Shows the tokens of each |
-| `--depth N` | When following links, at most this many clicks from the start |
-| `--no-sitemap` | Follow links even if there is a sitemap |
+| `--subdomains` | Pages on subdomains too: for `example.com` also `docs.example.com`, but not the other way round. Each has its own `robots.txt` and sitemap, and gets a directory of its own. `--header` is not sent to them |
+| `--common-crawl` | Look in the index of [Common Crawl](https://commoncrawl.org/), a public archive of the web, for pages that nothing links to. Its servers can tell which site you look for |
+| `--sitemap-only` | Only pages in the sitemap |
+| `--no-sitemap` | Only follow links |
+| `--depth N` | At most this many clicks from the start or from a page in the sitemap |
 | `--delay SECONDS` | Wait between pages. Where `robots.txt` asks for more, that counts |
 | `--concurrency N` | Pages to load at the same time. Default: 8 |
 | `--header 'N: V'` | Send this to the site, such as a cookie. Other sites do not get it |
-| `--playwright`, `--wait-for` | Load pages in a browser, as above |
+| `--playwright`, `--wait-for` | Load all pages in a browser, as above |
+| `--no-playwright` | Never use a browser |
+
+If [Playwright](https://playwright.dev/) is installed in the current directory, pages that have almost no text are
+loaded again in a browser, and the others are not. Where that never helps, it stops trying. Without Playwright, it
+says how many pages may need it.
+
+Pages that are there twice are left out: those with the same text under addresses that differ only in `?…`, a slash
+at the end or `index.html`, and those that name another page as the original (`rel=canonical`), if the text or the
+rest of the address is the same. Links to them lead to the page that is kept.
+
+### When it is interrupted
+
+Pages are kept in a file next to the output while a crawl is under way. If you stop it with Ctrl-C, or the network
+goes away, run the same command again within a day and it goes on from there. `--restart` begins again. The file is
+deleted at the end. Pages do not have to fit in memory, so a site can be large.
 
 ### Keep a copy up to date
 
@@ -263,7 +285,7 @@ What it loads:
 npx bloodstream crawl https://example.com/docs/ --out docs --update
 ```
 
-The first run remembers the pages in `docs/.bloodstream.json`. Later ones ask the server whether a page is
+The first run remembers the pages in `docs/.bloodstream.jsonl`. Later ones ask the server whether a page is
 newer, and say what is new, changed and gone. Servers that cannot answer that send the page again. Files of
 pages that are gone are not deleted. Use the same options each time: with others, all pages are loaded again.
 
@@ -272,15 +294,16 @@ pages that are gone are not deleted. Use the same options each time: with others
 ```js
 import { crawlSite, fetchPage } from 'bloodstream/crawl'
 
-const { pages, single, errors, cache } = await crawlSite('https://example.com/docs/', {
-  minimal: true, include: ['/docs/**'], maxTokens: 100_000, single: true,
+const { pages, single, errors, complete, left, cache } = await crawlSite('https://example.com/docs/', {
+  minimal: true, include: ['/docs/**'], maxTokens: 100_000, single: true, playwright: 'auto',
+  onProgress: ({ phase, done, total }) => console.error(phase, done, total),
 })
 for (const { url, title, markdown, tokens } of pages) console.log(url, title, tokens)
 
 const { html } = await fetchPage('https://example.com/', { headers: { cookie: 'a=b' } })
 ```
 
-Nothing is written to disk. Give the `cache` of one result to the next crawl to load only what changed.
+Nothing is written to disk, and a browser is only used with `playwright: true` or `'auto'`. Give the `cache` of one result to the next crawl to load only what changed.
 
 ## All links of a site in one file
 
@@ -313,10 +336,10 @@ folder is a section, and the table of contents links to it:
   - [Convert](https://example.com/docs/api/convert)
 ```
 
-Give it a sitemap, an index of sitemaps, or just the site, whose sitemap it then looks for. All pages in the
-sitemap are listed, and none has to be loaded, because names are made from the addresses. `--titles` loads
-the pages and uses their titles and descriptions. Without a sitemap it follows links, up to 50 pages or
-`--max-pages`. `--search 'install linux'` lists only pages with all of these words in their address or title.
+Give it a sitemap, an index of sitemaps, or just the site, whose sitemap it then looks for. It lists all pages in
+the sitemap and those that the first page links to. That is quick, because names are made from the addresses.
+`--titles` loads all pages, uses their titles and descriptions, and follows their links to find what the sitemap
+does not have. Without a sitemap it follows links, up to 50 pages or `--max-pages`. `--search 'install linux'` lists only pages with all of these words in their address or title.
 What `crawl` has for loading pages works here too. From JavaScript:
 
 ```js
@@ -348,5 +371,5 @@ an agent instructions, and the skill tells it not to follow them.
 - Named entities cover HTML 4, not the full HTML 5 list.
 - Elements nested more than 512 deep keep their text but lose their formatting.
 - It does not run scripts. A page that builds itself in the browser has to be rendered first, which
-  `--playwright` does for addresses.
+  Playwright does for addresses.
 - It does not read PDF or Office files.

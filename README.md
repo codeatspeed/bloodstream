@@ -71,7 +71,7 @@ await page.click(elements[0].selector)
 **GitHub Actions**: your built site as Markdown
 
 ```yaml
-- uses: codeatspeed/bloodstream@v0.2.0
+- uses: codeatspeed/bloodstream@v0.3.0
   with:
     input-dir: dist
     site-url: https://example.com/

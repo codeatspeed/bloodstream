@@ -212,7 +212,7 @@ bloodstream llms ./site --origin https://example.com
 This writes a `.md` file next to every HTML file, plus `llms.txt` and `llms-full.txt`. In GitHub Actions:
 
 ```yaml
-- uses: codeatspeed/bloodstream@v0.2.0
+- uses: codeatspeed/bloodstream@v0.3.0
   with:
     input-dir: dist
     site-url: https://example.com/

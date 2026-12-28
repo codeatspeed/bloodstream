@@ -87,13 +87,12 @@ npx bloodstream crawl https://example.com/docs/ --single docs.md    # all pages 
 npx bloodstream sitemap https://example.com/ -o links.md            # only the links
 ```
 
-**Claude Code, Cursor and other agents**, as an [MCP server](docs/guide.md#give-it-to-an-agent)
+**Coding agents** use the command line. [SKILL.md](SKILL.md) tells them how. For Claude Code:
 
 ```sh
-claude mcp add bloodstream -- npx -y bloodstream mcp
+mkdir -p ~/.claude/skills/bloodstream
+curl -fsSL https://raw.githubusercontent.com/codeatspeed/bloodstream/main/SKILL.md -o ~/.claude/skills/bloodstream/SKILL.md
 ```
-
-Coding agents can read [SKILL.md](SKILL.md).
 
 ## Benchmarks
 

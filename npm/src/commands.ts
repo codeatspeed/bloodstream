@@ -1,10 +1,9 @@
-// The commands that load pages from the web: `crawl`, `sitemap` and `mcp`. The native program has none of them.
+// The commands that load pages from the web: `crawl` and `sitemap`. The native program has neither.
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { type CrawlCache, type CrawlResult, crawlSite, siteMap, type SiteOptions } from 'bloodstream/crawl'
-import { serve } from './mcp.js'
 
 declare const VERSION: string
 
@@ -57,18 +56,6 @@ site. Where there is no sitemap, it follows links. robots.txt is respected.
   --search WORDS      only pages with all of these words in address or title
   --max-pages N       default: all in the sitemap, or 50 when following links
 ${LOADING}`
-
-const MCP_HELP = `usage: bloodstream mcp [OPTIONS]
-
-A Model Context Protocol server on stdin and stdout, with which agents can read
-pages, list the pages of a site, and find buttons and form fields. For example:
-  claude mcp add bloodstream -- npx -y bloodstream mcp
-It can load every address that this computer can, also in the local network.
-  --header 'N: V'     send this header to every site, such as a user-agent; may
-                      be repeated
-  --playwright        load pages in a browser, for sites that need scripts
-  -h, --help          show this help
-`
 
 /** What the user did wrong (2), or what went wrong (1). */
 export class Failure extends Error { constructor(message: string, readonly code: number) { super(message) } }
@@ -280,10 +267,3 @@ export async function crawl(args: string[]): Promise<void> {
   if (single === '-' || jsonl === '-') process.stderr.write(said)
   else await print(said)
 }
-
-export async function mcp(args: string[]): Promise<void> {
-  const { values } = understand('mcp', () => parseArgs({ args, options: { header: texts, playwright: flag, help } }))
-  if (values.help) return print(MCP_HELP)
-  await serve(VERSION, { headers: parseHeaders(values.header), playwright: values.playwright })
-}
-

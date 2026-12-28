@@ -42,7 +42,6 @@ npx bloodstream page.html --split 800 --json
 npx bloodstream crawl https://example.com/docs/ --out docs          # a file for each page
 npx bloodstream crawl https://example.com/docs/ --single docs.md    # all pages in one
 npx bloodstream sitemap https://example.com/ -o links.md            # only the links
-claude mcp add bloodstream -- npx -y bloodstream mcp                # for agents
 npx bloodstream --help
 ```
 

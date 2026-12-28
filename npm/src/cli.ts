@@ -6,7 +6,7 @@ import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { type BloodstreamOptions, convert, estimateTokens, interact, splitMarkdown, StreamConverter } from 'bloodstream'
 import { fetchPage } from 'bloodstream/crawl'
-import { crawl, Failure, mcp, parseHeaders, print, sitemap, webFailure } from './commands.js'
+import { crawl, Failure, parseHeaders, print, sitemap, webFailure } from './commands.js'
 import { convertDirectory } from './directory.js'
 
 declare const VERSION: string
@@ -127,7 +127,6 @@ export async function run(args: string[]): Promise<number> {
     else if (args[0] === 'llms') await llms(args.slice(1))
     else if (args[0] === 'crawl') await crawl(args.slice(1))
     else if (args[0] === 'sitemap') await sitemap(args.slice(1))
-    else if (args[0] === 'mcp') await mcp(args.slice(1))
     else await convertOne(args)
     return 0
   } catch (error) {

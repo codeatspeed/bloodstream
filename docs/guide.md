@@ -327,30 +327,16 @@ const { markdown, pages, errors } = await siteMap('https://example.com/', { titl
 
 ## Give it to an agent
 
-`bloodstream mcp` is a server for the [Model Context Protocol](https://modelcontextprotocol.io/). In Claude
-Code:
+Agents that can run commands need only the command line and the [skill](../SKILL.md), which explains when to
+use what. For Claude Code:
 
 ```sh
-claude mcp add bloodstream -- npx -y bloodstream mcp
+mkdir -p ~/.claude/skills/bloodstream
+curl -fsSL https://raw.githubusercontent.com/codeatspeed/bloodstream/main/SKILL.md -o ~/.claude/skills/bloodstream/SKILL.md
 ```
 
-In Cursor and others, as JSON:
-
-```json
-{ "mcpServers": { "bloodstream": { "command": "npx", "args": ["-y", "bloodstream", "mcp"] } } }
-```
-
-| Tool | |
-| --- | --- |
-| `read_page` | One page as Markdown, without menus and forms |
-| `list_pages` | The pages of a site, grouped by folder. Can search them |
-| `read_site` | Several pages in one document, up to a number of pages or tokens |
-| `page_controls` | Buttons, links and form fields with their selectors |
-
-Long results come in parts of about 8,000 tokens. The server runs on your computer and can load everything
-that your computer can, also in your own network, and web pages can try to give an agent instructions. With
-`--playwright` it loads pages in a browser. `--header` is sent to every site it reads, so do not put a secret
-in it.
+Others can be pointed to the file from their own instructions, such as `AGENTS.md`. Web pages can try to give
+an agent instructions, and the skill tells it not to follow them.
 
 ## Limits
 

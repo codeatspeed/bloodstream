@@ -1,11 +1,10 @@
-// What `crawl`, `sitemap`, `mcp` and an address on the command line do beyond finding pages.
+// What `crawl`, `sitemap` and an address on the command line do beyond finding pages.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createInterface } from 'node:readline'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { crawlSite, fetchPage, siteMap } from 'bloodstream/crawl'
@@ -189,77 +188,4 @@ test('repeated headers and footers go, repeated content in between stays', async
   const { pages } = await crawlSite(base, { stripRepeated: true })
   assert.deepEqual(pages.slice(1).map(p => p.markdown), ['# A\n\n## Parameters\n\nof A\n', '# B\n\n## Parameters\n\nof B\n\n```\nx\n\nImprint\n```\n', 'Top bar\n\nMenu\n\nImprint\n'])
   assert.match((await crawlSite(base)).pages[1].markdown, /^Top bar/)
-})
-
-/** Talk to `bloodstream mcp`. */
-function connect() {
-  const child = spawn(process.execPath, [program, 'mcp'], { cwd: dir, stdio: ['pipe', 'pipe', 'inherit'] })
-  after(() => child.kill())
-  const waiting = new Map(), notes = []
-  createInterface({ input: child.stdout }).on('line', (line) => {
-    const message = JSON.parse(line)
-    if (waiting.has(message.id)) waiting.get(message.id)(message)
-    else notes.push(message)
-  })
-  let last = 0
-  const send = message => child.stdin.write(`${typeof message === 'string' ? message : JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
-  const ask = (method, params, id = ++last) => new Promise((done) => { waiting.set(id, done); send({ id, method, params }) })
-  return { child, send, ask, notes, call: async (name, args, meta) => (await ask('tools/call', { name, arguments: args, ...(meta && { _meta: meta }) })).result }
-}
-
-test('the MCP server', async () => {
-  const long = Array.from({ length: 3000 }, (_, i) => `<p>Paragraph number ${i} of a long page.</p>`).join('')
-  const { base, asked } = await serve({
-    '/': '<title>Home</title><nav>menu</nav><main><p>hello <a href=/a>a</a><button id=go>Go</button></main>', '/a': '<title>A</title><p>a', '/long': long,
-  })
-  const { child, send, ask, call, notes } = connect(), version = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} }
-
-  // The current revision: every request stands on its own.
-  const { result: found } = await ask('server/discover', { _meta: version })
-  assert.deepEqual([found.resultType, found.supportedVersions, found.capabilities], ['complete', ['2026-07-28'], { tools: {} }])
-  assert.deepEqual((await ask('tools/list', { _meta: { ...version, 'io.modelcontextprotocol/protocolVersion': '1900-01-01' } })).error, { code: -32022, message: 'Unsupported protocol version', data: { supported: ['2026-07-28'], requested: '1900-01-01' } })
-  const { result: list } = await ask('tools/list', { _meta: version })
-  assert.deepEqual([list.resultType, list.tools.map(t => t.name)], ['complete', ['read_page', 'list_pages', 'read_site', 'page_controls']])
-  assert.equal((await call('read_page', { url: base }, version)).resultType, 'complete')
-
-  // The older ones begin with a handshake.
-  const { result: hello } = await ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } })
-  assert.deepEqual([hello.protocolVersion, hello.serverInfo.name], ['2025-06-18', 'bloodstream'])
-  assert.equal((await ask('initialize', { protocolVersion: 'x' })).result.protocolVersion, '2025-11-25')
-  send({ method: 'notifications/initialized' })
-  assert.deepEqual((await ask('ping')).result, {})
-
-  assert.deepEqual(await call('read_page', { url: base }), { content: [{ type: 'text', text: `---\ntitle: "Home"\n---\n\nhello [a](${base}/a)\n` }] })
-  assert.match((await call('read_page', { url: base, everything: true, links: false })).content[0].text, /menu\n\nhello a/)
-  assert.match((await call('page_controls', { url: base })).content[0].text, /button.*#go.*"Go"/)
-  assert.match((await call('list_pages', { url: base })).content[0].text, /- \[A\]\(.*\/a\)[\s\S]*following links/)
-  assert.match((await call('read_site', { url: base }, { progressToken: 'p' })).content[0].text, /## Contents[\s\S]*- \[A\]\(#page-2\)/)
-  assert.deepEqual(notes.at(-1), { jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken: 'p', progress: 2, total: 2 } })
-
-  // Long results come in parts, and the page is loaded once.
-  asked()
-  const first = (await call('read_page', { url: `${base}/long` })).content[0].text, parts = Number(/\[Part 1 of (\d+)\. Call read_page again with part: 2/.exec(first)[1])
-  const last = (await call('read_page', { url: `${base}/long`, part: parts })).content[0].text
-  assert.match(last, /Paragraph number 2999 of a long page\.\n\n\[Part \d+ of \d+\.\]\n$/)
-  assert.deepEqual(asked(), ['/long'])
-
-  for (const [name, args, message] of [
-    ['read_page', {}, /url is missing/], ['read_page', { url: 'x' }, /not an address/], ['read_page', { url: 'file:///etc/passwd' }, /http/], ['read_page', { url: base, part: 0 }, /whole number/],
-    ['read_page', { url: base, nope: 1 }, /no argument nope/], ['read_page', { url: `${base}/gone` }, /HTTP 404/], ['read_page', { url: base, part: 9 }, /only 1 part/], ['read_site', { url: base, include: 'x' }, /list of strings/],
-  ]) {
-    const { isError, content } = await call(name, args)
-    assert.ok(isError, name)
-    assert.match(content[0].text, message)
-  }
-  assert.equal((await ask('tools/call', { name: 'nope' })).error.code, -32602)
-  assert.equal((await ask('nope')).error.code, -32601)
-  send('{')
-  send('[]')
-  await ask('ping')
-  assert.deepEqual(notes.slice(-2).map(n => n.error.code), [-32700, -32600])
-
-  // It ends when the client does.
-  const closed = new Promise(done => child.on('close', done))
-  child.stdin.end()
-  assert.equal(await closed, 0)
 })

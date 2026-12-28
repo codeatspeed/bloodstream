@@ -1,45 +1,24 @@
 // The command line without the native program: the same options, output and exit codes, on top of the
-// WASM module. And `crawl`, which only exists here. test/parity/cli.test.mjs compares the two.
+// WASM module. And addresses and commands.ts, which only exist here. test/parity/cli.test.mjs compares the two.
 import { createReadStream } from 'node:fs'
-import { mkdir, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { writeFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { type BloodstreamOptions, convert, estimateTokens, interact, splitMarkdown, StreamConverter } from 'bloodstream'
-import { crawlSite } from 'bloodstream/crawl'
+import { fetchPage } from 'bloodstream/crawl'
+import { crawl, Failure, parseHeaders, print, sitemap, webFailure } from './commands.js'
 import { convertDirectory } from './directory.js'
 
 declare const VERSION: string
 declare const HELP: string
-
-const CRAWL_HELP = `usage: bloodstream crawl <URL> [OPTIONS]
-
-Convert the pages of a site. They come from its sitemap, or from its links where
-it has none. robots.txt is respected.
-  --out DIR           where the Markdown goes (default: the host name)
-  --max-pages N       default: 50
-  --concurrency N     pages to load at the same time (default: 8)
-  --include GLOB      only these paths, as in '/docs/**'; may be repeated
-  --exclude GLOB      not these paths; may be repeated
-  --minimal           drop page chrome and minimise LLM tokens
-  --no-links          write only the text of links and the descriptions of images
-  --frontmatter       start every page with YAML from its title and meta tags
-  --playwright        load pages in a browser, for sites that need scripts
-  -h, --help          show this help
-`
-
-/** What the user did wrong (2), or what went wrong (1). */
-class Failure extends Error { constructor(message: string, readonly code: number) { super(message) } }
-const usage = (message: string) => new Failure(`${message} (try --help)`, 2)
-
-async function print(text: string): Promise<void> {
-  await new Promise<void>((done, fail) => process.stdout.write(text, error => error ? fail(error) : done()))
-}
 
 /** JSON escapes as the native program writes them. */
 const json = (s: string) => JSON.stringify(s).replace(/\\[bf]/g, m => m === '\\b' ? '\\u0008' : '\\u000c')
 
 const TEXT = ['exclude', 'include', 'split', 'mode', 'origin', 'output'] as const
 const FLAGS = ['minimal', 'no-links', 'frontmatter', 'json'] as const
+const ADDRESS = /^https?:\/\//i
+const usage = (message: string) => new Failure(`${message} (try --help)`, 2)
 
 function parse(args: string[]) {
   let parsed
@@ -50,17 +29,23 @@ function parse(args: string[]) {
       options: {
         ...Object.fromEntries(FLAGS.map(name => [name, { type: 'boolean' as const }])),
         ...Object.fromEntries(TEXT.map(name => [name, { type: 'string' as const, multiple: true as const, ...(name === 'output' && { short: 'o' }) }])),
+        // Only for addresses, which the native program cannot load.
+        header: { type: 'string', multiple: true }, playwright: { type: 'boolean' }, 'no-playwright': { type: 'boolean' }, 'wait-for': { type: 'string' },
       },
     })
   } catch {
     throw usage('invalid arguments')
   }
+  const { header, playwright, 'no-playwright': plain, 'wait-for': waitFor, ...rest } = parsed.values as { header?: string[]; playwright?: boolean; 'no-playwright'?: boolean; 'wait-for'?: string }
+  if ((header || playwright || plain || waitFor !== undefined) && !ADDRESS.test(parsed.positionals[0] ?? '')) throw usage('invalid arguments')
+  if (waitFor !== undefined && !playwright) throw usage('--wait-for needs --playwright')
+  if (playwright && plain) throw usage('--playwright and --no-playwright do not go together')
   // A flag may be repeated, a value may not.
-  const given = Object.entries(parsed.values)
+  const given = Object.entries(rest as Record<string, string[] | boolean>)
   if (parsed.positionals.length > 1 || given.some(([, value]) => Array.isArray(value) && value.length > 1)) throw usage('invalid arguments')
   const values = Object.fromEntries(given.map(([name, value]) => [name, Array.isArray(value) ? value[0] : value])) as Partial<Record<typeof TEXT[number], string> & Record<typeof FLAGS[number], boolean>>
   if (values.split !== undefined && !/^\d+$/.test(values.split)) throw usage('invalid arguments')
-  return { ...values, file: parsed.positionals[0] ?? '-' }
+  return { ...values, header, playwright: playwright || (!plain && 'auto' as const), 'wait-for': waitFor, file: parsed.positionals[0] ?? '-' }
 }
 
 async function convertOne(args: string[]): Promise<void> {
@@ -71,9 +56,22 @@ async function convertOne(args: string[]): Promise<void> {
   for (const name of ['exclude', 'include'] as const) {
     try { new StreamConverter({ [name]: cli[name] }).close() } catch { throw usage(`unsupported selector in --${name}`) }
   }
-  const input = cli.file === '-' ? process.stdin : createReadStream(cli.file)
+  let input: AsyncIterable<Uint8Array>
+  if (ADDRESS.test(cli.file)) {
+    if (!URL.canParse(cli.file)) throw new Failure(`${cli.file} is not an address`, 2)
+    const headers = parseHeaders(cli.header)
+    let page
+    try {
+      page = await fetchPage(cli.file, { headers, playwright: cli.playwright, waitFor: cli['wait-for'] })
+    } catch (error) {
+      throw webFailure(error, cli.file)
+    }
+    options.origin ??= page.url
+    if (page.problem) console.error(`this page has almost no text, perhaps because it needs scripts: ${page.problem}`)
+    input = (async function* () { yield Buffer.from(page.html) })()
+  } else input = cli.file === '-' ? process.stdin : createReadStream(cli.file)
   const read = async function* () {
-    try { yield* input as AsyncIterable<Uint8Array> } catch { throw new Failure(`cannot read ${cli.file}`, 1) }
+    try { yield* input } catch { throw new Failure(`cannot read ${cli.file}`, 1) }
   }
   if (!cli.json && !cli.frontmatter && mode === 'markdown' && split === undefined && cli.output === undefined) {
     const converter = new StreamConverter(options)
@@ -121,60 +119,6 @@ async function llms(args: string[]): Promise<void> {
   }
 }
 
-async function crawl(args: string[]): Promise<void> {
-  let parsed
-  try {
-    const text = { type: 'string' as const }, flag = { type: 'boolean' as const }
-    parsed = parseArgs({
-      args,
-      allowPositionals: true,
-      options: {
-        out: text, 'max-pages': text, concurrency: text, include: { ...text, multiple: true }, exclude: { ...text, multiple: true },
-        minimal: flag, 'no-links': flag, frontmatter: flag, playwright: flag, help: { ...flag, short: 'h' },
-      },
-    })
-  } catch (error) {
-    throw new Failure(`${(error as Error).message} (try crawl --help)`, 2)
-  }
-  const { values, positionals } = parsed
-  if (values.help) return print(CRAWL_HELP)
-  if (positionals.length !== 1) throw new Failure('crawl needs one address (try crawl --help)', 2)
-  const count = (name: 'max-pages' | 'concurrency') => {
-    const value = values[name]
-    if (value !== undefined && !/^[1-9]\d*$/.test(value)) throw new Failure(`--${name} needs a positive whole number`, 2)
-    return value === undefined ? undefined : Number(value)
-  }
-  const address = /^[a-z][a-z\d+.-]*:\/\//i.test(positionals[0]) ? positionals[0] : `https://${positionals[0]}`
-  if (!URL.canParse(address)) throw new Failure(`${positionals[0]} is not an address`, 2)
-  const out = resolve(values.out ?? new URL(address).hostname)
-  let result
-  try {
-    result = await crawlSite(address, {
-      maxPages: count('max-pages'),
-      concurrency: count('concurrency'),
-      include: values.include,
-      exclude: values.exclude,
-      minimal: values.minimal,
-      links: !values['no-links'],
-      playwright: values.playwright,
-      onError: (url, reason) => console.error(`skipped ${url}: ${reason}`),
-    })
-  } catch (error) {
-    if (error instanceof Failure) throw error
-    const { cause, message } = error as Error
-    throw new Failure(cause instanceof Error ? `cannot reach ${address}: ${cause.message || (cause as NodeJS.ErrnoException).code}` : message, 1)
-  }
-  if (!result.pages.length) throw new Failure('found no pages', 1)
-  const write = async (path: string, text: string) => {
-    await mkdir(dirname(join(out, path)), { recursive: true })
-    await writeFile(join(out, path), text)
-  }
-  for (const page of result.pages) await write(page.path, (values.frontmatter ? page.frontmatter : '') + page.markdown)
-  await write('llms.txt', result.llmsTxt)
-  await write('llms-full.txt', result.llmsFullTxt)
-  await print(`wrote ${result.pages.length} ${result.pages.length === 1 ? 'page' : 'pages'}, llms.txt and llms-full.txt to ${out}\n`)
-}
-
 /** Run a command and return its exit code. */
 export async function run(args: string[]): Promise<number> {
   // Whoever reads the output may stop early, as `head` does.
@@ -184,6 +128,7 @@ export async function run(args: string[]): Promise<number> {
     else if (args[0] === '--version' || args[0] === '-V') await print(`bloodstream ${VERSION}\n`)
     else if (args[0] === 'llms') await llms(args.slice(1))
     else if (args[0] === 'crawl') await crawl(args.slice(1))
+    else if (args[0] === 'sitemap') await sitemap(args.slice(1))
     else await convertOne(args)
     return 0
   } catch (error) {

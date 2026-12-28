@@ -47,14 +47,16 @@ const fewer = 100 * (1 - (tokens["bloodstream --minimal"] as number) / (tokens.h
       <div class="cols">
         <div>
           <div class="cell"><pre data-copy tabindex="0" aria-label="Install commands"><span class="loc">$</span> npm install bloodstream
-<span class="loc">$</span> curl -s https://example.com | npx bloodstream --minimal
+<span class="loc">$</span> npx bloodstream https://example.com --minimal
+<span class="loc">$</span> npx bloodstream sitemap https://example.com/
 <span class="loc">$</span> npx bloodstream crawl https://example.com/docs/</pre></div>
           <p>One package has the command line program, the JavaScript API, a crawler and adapters for Vite and web servers. <a href={`${base}guide/`}>Read the guide</a></p>
+          <p>Coding agents use the command line too. <a href={`${base}SKILL.md`}>The skill</a> tells them which command to use when.</p>
         </div>
         <ul>
           <li><strong>It is early.</strong> Blood is a pre-alpha language, so expect rough edges.</li>
           <li><strong>There is no program for Intel Macs.</strong> It is built for Apple silicon, Linux and Windows. The WASM module runs everywhere else.</li>
-          <li><strong>It does not run scripts.</strong> A page that builds itself in the browser has to be rendered first.</li>
+          <li><strong>It does not run scripts.</strong> A page that builds itself in the browser has to be rendered first. With Playwright installed, the command does that for you.</li>
         </ul>
       </div>
     </section>

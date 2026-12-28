@@ -71,7 +71,7 @@ await page.click(elements[0].selector)
 **GitHub Actions**: your built site as Markdown
 
 ```yaml
-- uses: codeatspeed/bloodstream@v0.2.0
+- uses: codeatspeed/bloodstream@v0.3.0
   with:
     input-dir: dist
     site-url: https://example.com/
@@ -80,12 +80,19 @@ await page.click(elements[0].selector)
 **Command line**
 
 ```sh
-curl -s https://example.com | npx bloodstream --minimal
+npx bloodstream https://example.com --minimal
 npx bloodstream page.html --split 800
-npx bloodstream crawl https://example.com/docs/ --out docs
+npx bloodstream crawl https://example.com/docs/ --out docs          # a file for each page
+npx bloodstream crawl https://example.com/docs/ --single docs.md    # all pages in one
+npx bloodstream sitemap https://example.com/ -o links.md            # only the links
 ```
 
-Coding agents can read [SKILL.md](SKILL.md).
+**Coding agents** use the command line. [SKILL.md](SKILL.md) tells them how. For Claude Code:
+
+```sh
+mkdir -p ~/.claude/skills/bloodstream
+curl -fsSL https://raw.githubusercontent.com/codeatspeed/bloodstream/main/SKILL.md -o ~/.claude/skills/bloodstream/SKILL.md
+```
 
 ## Benchmarks
 

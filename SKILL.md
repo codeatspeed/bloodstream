@@ -9,17 +9,20 @@ compatibility: Node.js 20 or newer for npx. The native program needs nothing.
 
 `npx bloodstream` runs the npm package. A copy built from
 [the repository](https://github.com/codeatspeed/bloodstream) is the program `bloodstream`, with the same
-options except `crawl` and `sitemap`.
+options, but it cannot load addresses and has no `crawl`, `sitemap` and `mcp`.
 
 ## Read a page
 
 ```sh
-curl -sL https://example.com/article | npx bloodstream --minimal --origin https://example.com/article
+npx bloodstream https://example.com/article --minimal
 ```
+
+It also reads a file or stdin.
 
 - `--minimal` keeps the content and drops menus, forms, hidden elements and tracking parameters. Start
   with it. Leave it out if something you need is missing: the default keeps all visible text.
-- `--origin URL` makes relative links absolute. Give the address of the page.
+- `--origin URL` makes relative links absolute. Only files and stdin need it.
+- `--header 'cookie: a=b'` sends a header, for pages behind a login.
 - `--no-links` writes only the text of links and the descriptions of images. Use it when you want to
   read and not to follow links. On pages full of links it saves the most tokens.
 - `--exclude '.ad,#comments'` drops more, and `--include 'nav#toc'` keeps something `--minimal` would
@@ -27,8 +30,8 @@ curl -sL https://example.com/article | npx bloodstream --minimal --origin https:
 - `--frontmatter` starts with YAML: title, description, canonical address. `--json` gives the same as
   one JSON object, with an estimate of the tokens.
 
-It does not run scripts. If the output is nearly empty, the page builds itself in the browser: render it
-first, for example with Playwright, and pipe in the HTML.
+It does not run scripts. If the output is nearly empty, the page builds itself in the browser: add
+`--playwright`, which needs `npm install playwright`, and `--wait-for SELECTOR` if it takes a while.
 
 ## Split a page into chunks
 
@@ -57,7 +60,16 @@ npx bloodstream crawl https://example.com/docs/ --out docs --include '/docs/**' 
 ```
 
 It reads the sitemap, or follows links if there is none, respects `robots.txt`, and writes one Markdown
-file for each page, with `llms.txt` and `llms-full.txt`. For HTML files you already have:
+file for each page, with `llms.txt` and `llms-full.txt`. Links between the pages lead to their files.
+
+- `--single FILE` writes all pages into one document with a table of contents instead, and `--jsonl FILE`
+  one JSON object for each page. `-` is stdout.
+- `--max-tokens N` stops at about N tokens for all pages together. Use it when the result goes to a model.
+- `--update` loads only what changed since the last run with `--update`.
+- `--images` saves the images too. `--strip-repeated` drops headers and footers that `--minimal` leaves.
+- `--depth N`, `--delay SECONDS`, `--header` and `--playwright` change how pages are loaded.
+
+For HTML files you already have:
 
 ```sh
 npx bloodstream llms dist --origin https://example.com/
@@ -71,7 +83,8 @@ npx bloodstream sitemap https://example.com/ --include '/docs/**'
 
 One Markdown list with the links of all pages, grouped by folder. Use it to choose what to read. The address
 can also be that of a sitemap. Without a sitemap it follows links, up to `--max-pages`. `--titles` loads every
-page for its title and description, which takes longer.
+page for its title and description, which takes longer. `--search 'install linux'` lists only pages with these
+words in their address or title.
 
 ## From JavaScript
 

@@ -4,7 +4,7 @@ pub const VERSION: str = "0.2.0"
 
 const MAX_INPUT: u64 = 1073741824
 
-const HELP: str = "usage: bloodstream [OPTIONS] [FILE]\n       bloodstream llms <DIR> [--origin URL]\n       bloodstream crawl <URL>          (npm package only)\n       bloodstream sitemap <URL>        (npm package only)\n\nConvert HTML to Markdown.\n  --minimal           drop page chrome and minimise LLM tokens\n  --no-links          write only the text of links and the descriptions of images\n  --frontmatter       start with YAML from title, meta, og:* and canonical\n  --exclude LIST      drop matching elements: tag, .class, #id, [attr=value]\n  --include LIST      keep matching elements even if another option drops them\n  --split N           heading-aware chunks of at most about N tokens\n  --mode interact     map of interactive elements with selectors\n  --origin URL        resolve relative links\n  --json              one JSON object with metadata and Markdown\n  -o, --output FILE   write to FILE\n  -h, --help          show this help\n  -V, --version       show version\nWith no FILE, or FILE = -, read stdin.\n"
+const HELP: str = "usage: bloodstream [OPTIONS] [FILE]\n       bloodstream [OPTIONS] <URL>      (npm package only)\n       bloodstream llms <DIR> [--origin URL]\n       bloodstream crawl <URL>          (npm package only)\n       bloodstream sitemap <URL>        (npm package only)\n       bloodstream mcp                  (npm package only)\n\nConvert HTML to Markdown.\n  --minimal           drop page chrome and minimise LLM tokens\n  --no-links          write only the text of links and the descriptions of images\n  --frontmatter       start with YAML from title, meta, og:* and canonical\n  --exclude LIST      drop matching elements: tag, .class, #id, [attr=value]\n  --include LIST      keep matching elements even if another option drops them\n  --split N           heading-aware chunks of at most about N tokens\n  --mode interact     map of interactive elements with selectors\n  --origin URL        resolve relative links\n  --json              one JSON object with metadata and Markdown\n  -o, --output FILE   write to FILE\n  -h, --help          show this help\n  -V, --version       show version\nWith a URL, also:\n  --header 'N: V'     send this header, such as a cookie; may be repeated\n  --playwright        load the page in a browser, for pages that need scripts\n  --wait-for SELECTOR with --playwright: wait until this is on the page\nWith no FILE, or FILE = -, read stdin.\n"
 
 pub fn main() -> u8 needs { std.sys.Host } {
     let args = std.os.args()
@@ -13,6 +13,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         if args[0] == "--version" || args[0] == "-V" { return emit("bloodstream ${VERSION}\n") }
         if args[0] == "crawl" { return usage("crawl is part of the npm package: npx bloodstream crawl <URL>") }
         if args[0] == "sitemap" { return usage("sitemap is part of the npm package: npx bloodstream sitemap <URL>") }
+        if args[0] == "mcp" { return usage("mcp is part of the npm package: npx bloodstream mcp") }
         if args[0] == "llms" { return run_llms(args) }
         if args[0] == "--pure-bench" { return run_pure_bench(args) }
     }
@@ -63,6 +64,7 @@ priv fn run_llms(args: Vec<str>) -> u8 needs { std.sys.Host } {
 
 priv fn run_convert(cli: Cli, opts: Options) -> u8 needs { std.sys.Host } {
     let path = cli.input ?? "-"
+    if path.starts_with("http://") || path.starts_with("https://") { return usage("the npm package can load addresses: npx bloodstream ${path}") }
     let whole = cli.json || opts.interact || opts.frontmatter || cli.split is .Some(_) || cli.output is .Some(_)
     if !whole {
         return try { stream_convert(path, opts)? } catch {

@@ -1,61 +1,24 @@
 // The command line without the native program: the same options, output and exit codes, on top of the
-// WASM module. And `crawl` and `sitemap`, which only exist here. test/parity/cli.test.mjs compares the two.
+// WASM module. And addresses and commands.ts, which only exist here. test/parity/cli.test.mjs compares the two.
 import { createReadStream } from 'node:fs'
-import { mkdir, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { writeFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { type BloodstreamOptions, convert, estimateTokens, interact, splitMarkdown, StreamConverter } from 'bloodstream'
-import { crawlSite, siteMap } from 'bloodstream/crawl'
+import { fetchPage } from 'bloodstream/crawl'
+import { crawl, Failure, mcp, parseHeaders, print, sitemap, webFailure } from './commands.js'
 import { convertDirectory } from './directory.js'
 
 declare const VERSION: string
 declare const HELP: string
-
-const CRAWL_HELP = `usage: bloodstream crawl <URL> [OPTIONS]
-
-Convert the pages of a site. They come from its sitemap, or from its links where
-it has none. URL can also be a sitemap. robots.txt is respected.
-  --out DIR           where the Markdown goes (default: the host name)
-  --max-pages N       default: 50
-  --concurrency N     pages to load at the same time (default: 8)
-  --include GLOB      only these paths, as in '/docs/**'; may be repeated
-  --exclude GLOB      not these paths; may be repeated
-  --minimal           drop page chrome and minimise LLM tokens
-  --no-links          write only the text of links and the descriptions of images
-  --frontmatter       start every page with YAML from its title and meta tags
-  --playwright        load pages in a browser, for sites that need scripts
-  -h, --help          show this help
-`
-
-const SITEMAP_HELP = `usage: bloodstream sitemap <URL> [OPTIONS]
-
-Write one Markdown document with a link to every page of a site, grouped by
-folder, with a table of contents. URL is a sitemap, or any page of the site.
-Where there is no sitemap, it follows links. robots.txt is respected.
-  -o, --output FILE   write to FILE instead of stdout
-  --titles            load every page for its title and description; without it,
-                      names are made from the addresses
-  --max-pages N       default: all in the sitemap, or 50 when following links
-  --concurrency N     pages to load at the same time (default: 8)
-  --include GLOB      only these paths, as in '/docs/**'; may be repeated
-  --exclude GLOB      not these paths; may be repeated
-  --playwright        load pages in a browser, for sites that need scripts
-  -h, --help          show this help
-`
-
-/** What the user did wrong (2), or what went wrong (1). */
-class Failure extends Error { constructor(message: string, readonly code: number) { super(message) } }
-const usage = (message: string) => new Failure(`${message} (try --help)`, 2)
-
-async function print(text: string): Promise<void> {
-  await new Promise<void>((done, fail) => process.stdout.write(text, error => error ? fail(error) : done()))
-}
 
 /** JSON escapes as the native program writes them. */
 const json = (s: string) => JSON.stringify(s).replace(/\\[bf]/g, m => m === '\\b' ? '\\u0008' : '\\u000c')
 
 const TEXT = ['exclude', 'include', 'split', 'mode', 'origin', 'output'] as const
 const FLAGS = ['minimal', 'no-links', 'frontmatter', 'json'] as const
+const ADDRESS = /^https?:\/\//i
+const usage = (message: string) => new Failure(`${message} (try --help)`, 2)
 
 function parse(args: string[]) {
   let parsed
@@ -66,17 +29,22 @@ function parse(args: string[]) {
       options: {
         ...Object.fromEntries(FLAGS.map(name => [name, { type: 'boolean' as const }])),
         ...Object.fromEntries(TEXT.map(name => [name, { type: 'string' as const, multiple: true as const, ...(name === 'output' && { short: 'o' }) }])),
+        // Only for addresses, which the native program cannot load.
+        header: { type: 'string', multiple: true }, playwright: { type: 'boolean' }, 'wait-for': { type: 'string' },
       },
     })
   } catch {
     throw usage('invalid arguments')
   }
+  const { header, playwright, 'wait-for': waitFor, ...rest } = parsed.values as { header?: string[]; playwright?: boolean; 'wait-for'?: string }
+  if ((header || playwright || waitFor !== undefined) && !ADDRESS.test(parsed.positionals[0] ?? '')) throw usage('invalid arguments')
+  if (waitFor !== undefined && !playwright) throw usage('--wait-for needs --playwright')
   // A flag may be repeated, a value may not.
-  const given = Object.entries(parsed.values)
+  const given = Object.entries(rest as Record<string, string[] | boolean>)
   if (parsed.positionals.length > 1 || given.some(([, value]) => Array.isArray(value) && value.length > 1)) throw usage('invalid arguments')
   const values = Object.fromEntries(given.map(([name, value]) => [name, Array.isArray(value) ? value[0] : value])) as Partial<Record<typeof TEXT[number], string> & Record<typeof FLAGS[number], boolean>>
   if (values.split !== undefined && !/^\d+$/.test(values.split)) throw usage('invalid arguments')
-  return { ...values, file: parsed.positionals[0] ?? '-' }
+  return { ...values, header, playwright, 'wait-for': waitFor, file: parsed.positionals[0] ?? '-' }
 }
 
 async function convertOne(args: string[]): Promise<void> {
@@ -87,9 +55,21 @@ async function convertOne(args: string[]): Promise<void> {
   for (const name of ['exclude', 'include'] as const) {
     try { new StreamConverter({ [name]: cli[name] }).close() } catch { throw usage(`unsupported selector in --${name}`) }
   }
-  const input = cli.file === '-' ? process.stdin : createReadStream(cli.file)
+  let input: AsyncIterable<Uint8Array>
+  if (ADDRESS.test(cli.file)) {
+    if (!URL.canParse(cli.file)) throw new Failure(`${cli.file} is not an address`, 2)
+    const headers = parseHeaders(cli.header)
+    let page
+    try {
+      page = await fetchPage(cli.file, { headers, playwright: cli.playwright, waitFor: cli['wait-for'] })
+    } catch (error) {
+      throw webFailure(error, cli.file)
+    }
+    options.origin ??= page.url
+    input = (async function* () { yield Buffer.from(page.html) })()
+  } else input = cli.file === '-' ? process.stdin : createReadStream(cli.file)
   const read = async function* () {
-    try { yield* input as AsyncIterable<Uint8Array> } catch { throw new Failure(`cannot read ${cli.file}`, 1) }
+    try { yield* input } catch { throw new Failure(`cannot read ${cli.file}`, 1) }
   }
   if (!cli.json && !cli.frontmatter && mode === 'markdown' && split === undefined && cli.output === undefined) {
     const converter = new StreamConverter(options)
@@ -137,96 +117,6 @@ async function llms(args: string[]): Promise<void> {
   }
 }
 
-const text = { type: 'string' as const }, flag = { type: 'boolean' as const }
-/** What `crawl` and `sitemap` have in common. */
-const SITE = {
-  'max-pages': text, concurrency: text, include: { ...text, multiple: true as const }, exclude: { ...text, multiple: true as const },
-  playwright: flag, help: { ...flag, short: 'h' },
-}
-
-function siteOptions(values: { 'max-pages'?: string; concurrency?: string; include?: string[]; exclude?: string[]; playwright?: boolean }) {
-  const count = (name: 'max-pages' | 'concurrency') => {
-    const value = values[name]
-    if (value !== undefined && !/^[1-9]\d*$/.test(value)) throw new Failure(`--${name} needs a positive whole number`, 2)
-    return value === undefined ? undefined : Number(value)
-  }
-  return { maxPages: count('max-pages'), concurrency: count('concurrency'), include: values.include, exclude: values.exclude, playwright: values.playwright }
-}
-
-function siteAddress(command: string, positionals: string[]): string {
-  if (positionals.length !== 1) throw new Failure(`${command} needs one address (try ${command} --help)`, 2)
-  const address = /^[a-z][a-z\d+.-]*:\/\//i.test(positionals[0]) ? positionals[0] : `https://${positionals[0]}`
-  if (!URL.canParse(address)) throw new Failure(`${positionals[0]} is not an address`, 2)
-  return address
-}
-
-function siteFailure(error: unknown, address: string): Failure {
-  const { cause, message } = error as Error
-  return new Failure(cause instanceof Error ? `cannot reach ${address}: ${cause.message || (cause as NodeJS.ErrnoException).code}` : message, 1)
-}
-
-async function sitemap(args: string[]): Promise<void> {
-  let parsed
-  try {
-    parsed = parseArgs({ args, allowPositionals: true, options: { ...SITE, output: { ...text, short: 'o' }, titles: flag } })
-  } catch (error) {
-    throw new Failure(`${(error as Error).message} (try sitemap --help)`, 2)
-  }
-  const { values, positionals } = parsed
-  if (values.help) return print(SITEMAP_HELP)
-  const address = siteAddress('sitemap', positionals), shared = siteOptions(values)
-  let result
-  try {
-    result = await siteMap(address, {
-      ...shared,
-      titles: values.titles,
-      onError: (url, reason) => console.error(`could not read ${url}: ${reason}`),
-    })
-  } catch (error) {
-    throw siteFailure(error, address)
-  }
-  const { markdown, pages } = result
-  if (!pages.length) throw new Failure('found no pages', 1)
-  // Not part of the document, but whoever reads it should know that it may not be complete.
-  if (!result.sitemap) console.error(`no sitemap lists these pages; they were found by following links, up to ${shared.maxPages ?? 50} (--max-pages)`)
-  if (values.output === undefined) return print(markdown)
-  try { await writeFile(values.output, markdown) } catch { throw new Failure(`cannot write ${values.output}`, 1) }
-  await print(`wrote ${pages.length} ${pages.length === 1 ? 'link' : 'links'} to ${values.output}\n`)
-}
-
-async function crawl(args: string[]): Promise<void> {
-  let parsed
-  try {
-    parsed = parseArgs({ args, allowPositionals: true, options: { ...SITE, out: text, minimal: flag, 'no-links': flag, frontmatter: flag } })
-  } catch (error) {
-    throw new Failure(`${(error as Error).message} (try crawl --help)`, 2)
-  }
-  const { values, positionals } = parsed
-  if (values.help) return print(CRAWL_HELP)
-  const address = siteAddress('crawl', positionals), shared = siteOptions(values)
-  const out = resolve(values.out ?? new URL(address).hostname)
-  let result
-  try {
-    result = await crawlSite(address, {
-      ...shared,
-      minimal: values.minimal,
-      links: !values['no-links'],
-      onError: (url, reason) => console.error(`skipped ${url}: ${reason}`),
-    })
-  } catch (error) {
-    throw siteFailure(error, address)
-  }
-  if (!result.pages.length) throw new Failure('found no pages', 1)
-  const write = async (path: string, text: string) => {
-    await mkdir(dirname(join(out, path)), { recursive: true })
-    await writeFile(join(out, path), text)
-  }
-  for (const page of result.pages) await write(page.path, (values.frontmatter ? page.frontmatter : '') + page.markdown)
-  await write('llms.txt', result.llmsTxt)
-  await write('llms-full.txt', result.llmsFullTxt)
-  await print(`wrote ${result.pages.length} ${result.pages.length === 1 ? 'page' : 'pages'}, llms.txt and llms-full.txt to ${out}\n`)
-}
-
 /** Run a command and return its exit code. */
 export async function run(args: string[]): Promise<number> {
   // Whoever reads the output may stop early, as `head` does.
@@ -237,6 +127,7 @@ export async function run(args: string[]): Promise<number> {
     else if (args[0] === 'llms') await llms(args.slice(1))
     else if (args[0] === 'crawl') await crawl(args.slice(1))
     else if (args[0] === 'sitemap') await sitemap(args.slice(1))
+    else if (args[0] === 'mcp') await mcp(args.slice(1))
     else await convertOne(args)
     return 0
   } catch (error) {

@@ -80,10 +80,17 @@ await page.click(elements[0].selector)
 **Command line**
 
 ```sh
-curl -s https://example.com | npx bloodstream --minimal
+npx bloodstream https://example.com --minimal
 npx bloodstream page.html --split 800
-npx bloodstream crawl https://example.com/docs/ --out docs
-npx bloodstream sitemap https://example.com/ -o links.md
+npx bloodstream crawl https://example.com/docs/ --out docs          # a file for each page
+npx bloodstream crawl https://example.com/docs/ --single docs.md    # all pages in one
+npx bloodstream sitemap https://example.com/ -o links.md            # only the links
+```
+
+**Claude Code, Cursor and other agents**, as an [MCP server](docs/guide.md#give-it-to-an-agent)
+
+```sh
+claude mcp add bloodstream -- npx -y bloodstream mcp
 ```
 
 Coding agents can read [SKILL.md](SKILL.md).

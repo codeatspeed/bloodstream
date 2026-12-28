@@ -27,11 +27,17 @@ your `PATH`. `sh scripts/native.sh` builds only this file and needs only Blood.
 ## Convert a page
 
 ```sh
-curl -s https://example.com | bloodstream --minimal
+npx bloodstream https://example.com --minimal
 bloodstream page.html -o page.md
+curl -s https://example.com | bloodstream --minimal
 ```
 
-It reads a file or stdin and writes GitHub Flavored Markdown. Input is read as UTF-8.
+It reads an address, a file or stdin and writes GitHub Flavored Markdown. Files and stdin are read as UTF-8.
+
+Addresses need the npm package, because the native program does not load pages. Relative links become
+absolute by themselves. `--header 'cookie: a=b'` sends a header, for pages behind a login. `--playwright`
+loads the page in a browser, for pages that build themselves with scripts, and `--wait-for '.article'` waits
+until something is there. That needs `npm install playwright`.
 
 `--origin https://example.com/docs/` makes relative links absolute. `--frontmatter` starts the
 output with YAML from the title, the meta tags and the canonical link. `--json` gives the metadata and
@@ -223,9 +229,58 @@ npx bloodstream crawl https://example.com/docs/ --include '/docs/**' --max-pages
 
 It reads the sitemap, or follows links if there is none, stays on the site, and respects `robots.txt`.
 `--include` and `--exclude` are paths here, where `*` stays within one part of a path and `**` does not.
-`--playwright` loads the pages in a browser, for sites that need scripts. That needs
-`npm install playwright`. `crawlSite` from `bloodstream/crawl` does the same from JavaScript.
-The address can also be that of a sitemap.
+The address can also be that of a sitemap, of an RSS or Atom feed, or of a text file with one address on each
+line.
+
+What it writes:
+
+| Option | |
+| --- | --- |
+| `--out DIR` | A file for each page, `llms.txt` and `llms-full.txt`. This is the default. Links between the pages lead to their files, so that they work offline; with `--absolute-links` they lead to the site |
+| `--single FILE` | All pages in one document, with a table of contents. Links between the pages stay inside it |
+| `--jsonl FILE` | One line of JSON for each page, with address, title, description, tokens and Markdown |
+| `--images` | The images too, in `images/` |
+| `--strip-repeated` | Without the header and footer that most pages share, for sites where `--minimal` does not find them. What repeats in the middle of a page stays |
+
+`-` as `FILE` is stdout. `--minimal`, `--no-links` and `--frontmatter` work as they do for one page.
+
+What it loads:
+
+| Option | |
+| --- | --- |
+| `--max-pages N` | At most this many pages. Default: 50 |
+| `--max-tokens N` | Pages with about this many tokens together, so that they fit a model. Shows the tokens of each |
+| `--depth N` | When following links, at most this many clicks from the start |
+| `--no-sitemap` | Follow links even if there is a sitemap |
+| `--delay SECONDS` | Wait between pages. Where `robots.txt` asks for more, that counts |
+| `--concurrency N` | Pages to load at the same time. Default: 8 |
+| `--header 'N: V'` | Send this to the site, such as a cookie. Other sites do not get it |
+| `--playwright`, `--wait-for` | Load pages in a browser, as above |
+
+### Keep a copy up to date
+
+```sh
+npx bloodstream crawl https://example.com/docs/ --out docs --update
+```
+
+The first run remembers the pages in `docs/.bloodstream.json`. Later ones ask the server whether a page is
+newer, and say what is new, changed and gone. Servers that cannot answer that send the page again. Files of
+pages that are gone are not deleted. Use the same options each time: with others, all pages are loaded again.
+
+### From JavaScript
+
+```js
+import { crawlSite, fetchPage } from 'bloodstream/crawl'
+
+const { pages, single, errors, cache } = await crawlSite('https://example.com/docs/', {
+  minimal: true, include: ['/docs/**'], maxTokens: 100_000, single: true,
+})
+for (const { url, title, markdown, tokens } of pages) console.log(url, title, tokens)
+
+const { html } = await fetchPage('https://example.com/', { headers: { cookie: 'a=b' } })
+```
+
+Nothing is written to disk. Give the `cache` of one result to the next crawl to load only what changed.
 
 ## All links of a site in one file
 
@@ -261,13 +316,41 @@ folder is a section, and the table of contents links to it:
 Give it a sitemap, an index of sitemaps, or just the site, whose sitemap it then looks for. All pages in the
 sitemap are listed, and none has to be loaded, because names are made from the addresses. `--titles` loads
 the pages and uses their titles and descriptions. Without a sitemap it follows links, up to 50 pages or
-`--max-pages`. `--include`, `--exclude` and `--playwright` work as they do for `crawl`. From JavaScript:
+`--max-pages`. `--search 'install linux'` lists only pages with all of these words in their address or title.
+What `crawl` has for loading pages works here too. From JavaScript:
 
 ```js
 import { siteMap } from 'bloodstream/crawl'
 
 const { markdown, pages, errors } = await siteMap('https://example.com/', { titles: true })
 ```
+
+## Give it to an agent
+
+`bloodstream mcp` is a server for the [Model Context Protocol](https://modelcontextprotocol.io/). In Claude
+Code:
+
+```sh
+claude mcp add bloodstream -- npx -y bloodstream mcp
+```
+
+In Cursor and others, as JSON:
+
+```json
+{ "mcpServers": { "bloodstream": { "command": "npx", "args": ["-y", "bloodstream", "mcp"] } } }
+```
+
+| Tool | |
+| --- | --- |
+| `read_page` | One page as Markdown, without menus and forms |
+| `list_pages` | The pages of a site, grouped by folder. Can search them |
+| `read_site` | Several pages in one document, up to a number of pages or tokens |
+| `page_controls` | Buttons, links and form fields with their selectors |
+
+Long results come in parts of about 8,000 tokens. The server runs on your computer and can load everything
+that your computer can, also in your own network, and web pages can try to give an agent instructions. With
+`--playwright` it loads pages in a browser. `--header` is sent to every site it reads, so do not put a secret
+in it.
 
 ## Limits
 
@@ -278,4 +361,6 @@ const { markdown, pages, errors } = await siteMap('https://example.com/', { titl
   crawler.
 - Named entities cover HTML 4, not the full HTML 5 list.
 - Elements nested more than 512 deep keep their text but lose their formatting.
-- It does not run scripts. A page that builds itself in the browser has to be rendered first.
+- It does not run scripts. A page that builds itself in the browser has to be rendered first, which
+  `--playwright` does for addresses.
+- It does not read PDF or Office files.

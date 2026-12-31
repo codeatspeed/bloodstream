@@ -9,7 +9,7 @@ import { client, type Failures, type Get, MAX_PAGE, readBody, reasonOf, siteOf, 
 export { parseRobots } from './discover.js'
 export type { MapEntry } from './sitemap.js'
 export { fetchPage, PLAYWRIGHT_HINT } from './web.js'
-export type { FetchedPage, WebOptions } from './web.js'
+export type { FetchedPage, PageOptions, WebOptions } from './web.js'
 
 export interface Progress {
   /** What it is doing: reading robots.txt and sitemaps, asking Common Crawl, loading pages or images, or putting the result together. */

@@ -110,6 +110,8 @@ pub struct StreamConverter {
     /// First letter of the skipped element's name, or 0 when any name must be looked at.
     skip_first: u8
     skip_raw: bool
+    /// The skipped element is a form, which turns out to be kept if it holds the page.
+    skip_form: bool
     in_comment: bool
     main_at: u64
     main_cut: bool
@@ -182,6 +184,7 @@ priv fn StreamConverter.with_capacity(move opts: bloodstream.Options, cap: u64) 
         skip_depth: 0
         skip_first: 0
         skip_raw: false
+        skip_form: false
         in_comment: false
         main_at: NONE
         main_cut: false
@@ -476,6 +479,14 @@ priv fn skip_run(mut c: StreamConverter, data: [u8], from: u64, eof: bool) -> u6
                 i = end
                 continue
             }
+            if c.skip_form {
+                let end = if tag.id == T_INPUT { tag_end(data, tag.end) } else { tag.end }
+                if end == 0 { break }
+                if holds_page(data, tag, end) {
+                    c.skip_depth = 0
+                    return i
+                }
+            }
         }
         i += 1
     }
@@ -488,6 +499,7 @@ priv fn begin_skip(mut c: StreamConverter, key: u64, raw: bool) {
     c.skip_depth = 1
     c.skip_first = if key >> 63 != 0 { 0 } else { (key >> (56 - (key.leading_zeros() & 56))).to_u8() }
     c.skip_raw = raw
+    c.skip_form = false
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1133,7 +1145,14 @@ priv fn open_tag(mut c: StreamConverter, data: [u8], tag: TagName, end: u64, eof
     if c.selecting || c.minimal {
         if dropped(c, data, tag, to) {
             let closed = data[to - 1] == '/' && (id == T_DROP || id == T_CHROME)
-            if !is_void(id) && !closed { begin_skip(mut c, tag.key, id == T_RAW || id == T_TITLE || id == T_TEXTAREA) }
+            if !is_void(id) && !closed {
+                begin_skip(mut c, tag.key, id == T_RAW || id == T_TITLE || id == T_TEXTAREA)
+                if id == T_CHROME && is_named(data, tag, "form") && !is_unwanted(c, data, tag, to) {
+                    c.skip_form = true
+                    // Every tag in it has to be looked at.
+                    c.skip_first = 0
+                }
+            }
             return end
         }
     }
@@ -1231,7 +1250,10 @@ priv fn open_tag(mut c: StreamConverter, data: [u8], tag: TagName, end: u64, eof
             }
         }
         T_RAW => begin_skip(mut c, tag.key, true)
-        T_DROP => if data[to - 1] != '/' { begin_skip(mut c, tag.key, false) }
+        // The shadow tree of a web component is part of the page.
+        T_DROP => if data[to - 1] != '/' && !(is_named(data, tag, "template") && find_attr(data, from, to, "shadowrootmode") is .Some(_)) {
+            begin_skip(mut c, tag.key, false)
+        }
         T_TITLE | T_TEXTAREA => {
             let close = find_raw_close(data, end, tag.key)
             if close >= data.len() && !eof { return 0 }
@@ -1300,6 +1322,26 @@ priv fn dropped(c: StreamConverter, data: [u8], tag: TagName, to: u64) -> bool {
     // Inline elements other than plain containers are never page chrome.
     if tag.id >= T_STRONG && tag.id <= T_PRE { return false }
     bloodstream.is_boilerplate(c.quotes, data, tag.end, to)
+}
+
+/// Whether `--exclude` or its own attributes drop this element, whatever its name is.
+priv fn is_unwanted(c: StreamConverter, data: [u8], tag: TagName, to: u64) -> bool {
+    for s in c.opts.exclude { if s.matches(data, tag, to) { return true } }
+    bloodstream.is_boilerplate(c.quotes, data, tag.end, to)
+}
+
+@inline
+priv fn is_named(data: [u8], tag: TagName, name: str) -> bool {
+    tag.end >= name.len() && eq_ci(data, tag.end - name.len(), tag.end, name)
+}
+
+/// Whether a form with this element in it is not something to fill in, but goes around the whole page.
+/// ASP.NET makes such forms, and puts its state at the start of them.
+priv fn holds_page(data: [u8], tag: TagName, end: u64) -> bool {
+    if tag.id == T_INPUT {
+        return find_attr(data, tag.end, end - 1, "name") is .Some(v) && data[v.0..v.1].eq("__VIEWSTATE")
+    }
+    tag.id == T_MAIN || tag.id == T_H1 || is_named(data, tag, "nav") || is_named(data, tag, "article")
 }
 
 @inline

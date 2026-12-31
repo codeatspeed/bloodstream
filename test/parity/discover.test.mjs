@@ -178,12 +178,12 @@ test('a browser for the pages that need one', async () => {
     const newPage = async () => {
       let at
       return {
-        goto: async (url) => { at = url; appendFileSync('shown.txt', new URL(url).pathname + '\\n'); return { ok: () => true, status: () => 200 } },
+        goto: async (url) => { at = url; appendFileSync('shown.txt', new URL(url).pathname + '\\n'); return { ok: () => true, status: () => 200, headers: () => ({}) } },
         waitForLoadState: async () => {}, waitForSelector: async () => {}, waitForFunction: async () => {}, close: async () => {}, url: () => at,
         content: async () => '<p>' + 'made by a script '.repeat(9) + '</p><a href=/full>f</a><a href=/short>s</a><a href=/app>a</a>',
       }
     }
-    exports.chromium = { launch: async () => ({ newContext: async () => ({ newPage, route: async () => {} }), close: async () => {} }) }`)
+    exports.chromium = { launch: async () => ({ version: () => '150.0.0.0', newContext: async () => ({ newPage, route: async () => {} }), close: async () => {} }) }`)
   const shown = () => existsSync(join(dir, 'shown.txt')) ? readFileSync(join(dir, 'shown.txt'), 'utf8').trim().split('\n').sort() : []
   assert.equal((await run(...args, '--no-playwright')).stderr, '')
   assert.deepEqual(shown(), [])

@@ -23,11 +23,11 @@ const rnd = n => {
 const pick = xs => xs[rnd(xs.length)]
 
 const TAGS = ['p', 'div', 'b', 'strong', 'i', 'em', 'code', 'pre', 'a', 'ul', 'ol', 'li', 'table', 'tr', 'td', 'th', 'h1', 'h3',
-  'blockquote', 'span', 'del', 'sup', 'script', 'style', 'nav', 'main', 'svg', 'template', 'textarea', 'title', 'br', 'hr', 'img', 'input', 'q', 'x-y', 'dl', 'dt', 'dd']
+  'blockquote', 'span', 'del', 'sup', 'script', 'style', 'nav', 'main', 'form', 'article', 'svg', 'template', 'textarea', 'title', 'br', 'hr', 'img', 'input', 'q', 'x-y', 'dl', 'dt', 'dd']
 const JUNK = ['<', '>', '&', '&amp;', '&#', '&#x', '&#x41;', '&notin;', '&lt;b&gt;', '<!--', '-->', '<!-->', '<![CDATA[', ']]>', '<!doctype html>', '</', '<?', '"', "'", '=',
   '`', '```', '*', '_', '|', '[', ']', '\\', '#', '- ', '1. ', '~~', '\n', '\n\n', '  ', '\t', '\r\n', '\u00a0', '\u00e9', '\u{1F600}', '\u4e2d', 'word', 'two words', '7', '']
 const ATTRS = ['', ' href="/a b"', ' href="x(1"', " href='#f'", ' href=y', ' src="i.png" alt="a|b"', ' title="q"', ' class="language-js"', ' type=checkbox checked',
-  ' hidden', ' align=right', ' colspan=3', ' colspan=999999999', ' start=5', ' href="', ' =', ' style="display:none"', ' role=navigation', ' data-x="a>b"']
+  ' hidden', ' align=right', ' colspan=3', ' colspan=999999999', ' start=5', ' href="', ' =', ' style="display:none"', ' role=navigation', ' data-x="a>b"', ' shadowrootmode=open', ' name=__VIEWSTATE']
 
 function soup() {
   let s = ''

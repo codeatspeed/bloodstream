@@ -56,24 +56,26 @@ async function convertOne(args: string[]): Promise<void> {
   for (const name of ['exclude', 'include'] as const) {
     try { new StreamConverter({ [name]: cli[name] }).close() } catch { throw usage(`unsupported selector in --${name}`) }
   }
-  let input: AsyncIterable<Uint8Array>
+  let input: AsyncIterable<Uint8Array>, text: string | undefined
   if (ADDRESS.test(cli.file)) {
     if (!URL.canParse(cli.file)) throw new Failure(`${cli.file} is not an address`, 2)
     const headers = parseHeaders(cli.header)
     let page
     try {
-      page = await fetchPage(cli.file, { headers, playwright: cli.playwright, waitFor: cli['wait-for'] })
+      page = await fetchPage(cli.file, { headers, playwright: cli.playwright, waitFor: cli['wait-for'], whole: mode !== 'interact' })
     } catch (error) {
       throw webFailure(error, cli.file)
     }
     options.origin ??= page.url
+    text = page.markdown
+    if (text !== undefined && mode === 'interact') throw new Failure(`${cli.file} is text, which has nothing to interact with`, 1)
     if (page.problem) console.error(`this page has almost no text, perhaps because it needs scripts: ${page.problem}`)
-    input = (async function* () { yield Buffer.from(page.html) })()
+    input = (async function* () { yield Buffer.from(text ?? page.html) })()
   } else input = cli.file === '-' ? process.stdin : createReadStream(cli.file)
   const read = async function* () {
     try { yield* input } catch { throw new Failure(`cannot read ${cli.file}`, 1) }
   }
-  if (!cli.json && !cli.frontmatter && mode === 'markdown' && split === undefined && cli.output === undefined) {
+  if (!cli.json && !cli.frontmatter && mode === 'markdown' && split === undefined && cli.output === undefined && text === undefined) {
     const converter = new StreamConverter(options)
     for await (const chunk of read()) {
       const text = converter.push(chunk)
@@ -86,7 +88,8 @@ async function convertOne(args: string[]): Promise<void> {
   const html = Buffer.concat(chunks)
   const page = mode === 'interact'
     ? { markdown: (await interact(html)).text, frontmatter: '', title: '', description: '', canonical: '', og: {} }
-    : convert(html, options)
+    // Plain text and Markdown stay as they are.
+    : text !== undefined ? { markdown: text, frontmatter: '', title: '', description: '', canonical: '', og: {} } : convert(html, options)
   // The native program does not add frontmatter to JSON, which has the same fields already.
   const markdown = (cli.frontmatter && !cli.json ? page.frontmatter : '') + page.markdown
   const pieces = split === undefined ? undefined : splitMarkdown(markdown, { maxTokens: split }).map(chunk => chunk.text)

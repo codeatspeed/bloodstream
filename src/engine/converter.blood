@@ -512,7 +512,7 @@ priv fn begin_skip(mut c: StreamConverter, key: u64, raw: bool) {
 // Requests
 
 /// Ask for a break before the next content: 1 for a new line, 2 for a blank line.
-@inline(never)
+@inline
 priv fn block(mut c: StreamConverter, n: u8) {
     if c.pre {
         if c.pre_on && !c.pre_bol { pre_newline(mut c) }
@@ -558,7 +558,7 @@ priv fn flush_slow(mut c: StreamConverter) {
 }
 
 /// Write the requested break or space.
-@inline(never)
+@inline
 priv fn settle_breaks(mut c: StreamConverter) {
     if c.nl > 0 {
         if c.inline_on > 0 { suspend_inlines(mut c) }
@@ -1350,7 +1350,7 @@ priv fn holds_page(data: [u8], tag: TagName, end: u64) -> bool {
     tag.id == T_MAIN || tag.id == T_H1 || is_named(data, tag, "nav") || is_named(data, tag, "article")
 }
 
-@inline(never)
+@inline
 @overflow(wrap)
 priv fn push_frame(mut c: StreamConverter, key: u64, id: u8, aux: u64, on: bool) {
     c.stack.push(Frame { key, aux, prefix: 0, id, on })

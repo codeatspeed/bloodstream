@@ -221,7 +221,7 @@ pub fn Quotes.attr(q: Quotes, data: [u8], k: u64, at: u64, to: u64) -> Attr {
 
 /// Raw value range of attribute `want`, or `None` when it is absent or has no value. For a
 /// `regular` tag only. The last one wins, as in the general loops.
-@inline(never)
+@inline
 @overflow(wrap)
 pub fn Quotes.value(q: Quotes, data: [u8], from: u64, want: [u8]) -> Option<(u64, u64)> {
     let got: Option<(u64, u64)> = .None
@@ -323,7 +323,8 @@ pub fn find_raw_close(data: [u8], from: u64, key: u64) -> u64 {
     let n = data.len()
     let i = from
     while i < n {
-        i = seek(data, i, n, '<')
+        // Not `seek`: scripts and styles are long, and this is faster. It costs the WASM module 2 KB.
+        i = std.bytes.find_byte(data, i, n, '<')
         if i + 1 < n && data[i + 1] == '/' {
             let tag = tag_name(data, i + 2)
             // A name that runs to the end of the data may continue in the next chunk.

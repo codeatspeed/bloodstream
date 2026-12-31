@@ -71,8 +71,8 @@ function attribute(tag: string, name: string): string | undefined {
 
 const BETWEEN = /[\s/]*/y, NAME = /[^\s/>][^\s/>=]*/y, VALUE = /\s*=\s*(?:(["'])|([^\s>]*))/y
 
-/** The attributes of a tag, from after its name, and where it ends. Nothing if it does not. */
-function readTag(html: string, at: number): { end: number; attributes: Map<string, string> } | undefined {
+/** The attributes of a tag, if they are wanted, from after its name, and where it ends. Nothing if it does not. */
+function readTag(html: string, at: number, wanted: boolean): { end: number; attributes: Map<string, string> } | undefined {
   const attributes = new Map<string, string>()
   const next = (what: RegExp) => {
     what.lastIndex = at
@@ -93,26 +93,27 @@ function readTag(html: string, at: number): { end: number; attributes: Map<strin
       value = html.slice(at, close)
       at = close + 1
     }
-    if (!attributes.has(name)) attributes.set(name, entities(value).trim())
+    if (wanted && !attributes.has(name)) attributes.set(name, entities(value).trim())
   }
 }
 
 /** Addresses of the links in a page. Goes through it once, also when the page is made to be slow to read. */
 export function linksIn(html: string, page: URL): string[] {
-  const hrefs: string[] = [], start = /<(?:!--|(script|style|template|a|base)(?=[\s/>]))/gi
+  const hrefs: string[] = [], start = /<(?:!--|([a-z][^\s/>]*))/gi
   let base: string | undefined
   for (let m; (m = start.exec(html));) {
-    const name = m[1]?.toLowerCase(), from = start.lastIndex
-    let end
-    if (name === 'a' || name === 'base') {
-      const tag = readTag(html, from)
+    const name = m[1]?.toLowerCase()
+    let from = start.lastIndex, end
+    // An attribute of any tag may have something in it that looks like a link.
+    if (name) {
+      const link = name === 'a' || name === 'base', tag = readTag(html, from, link)
       if (!tag) break
-      start.lastIndex = tag.end
+      from = start.lastIndex = tag.end
+      if (!link && !/^(script|style|template|textarea|title)$/.test(name)) continue
       const href = tag.attributes.get('href')
-      if (!href) continue
-      if (name === 'base') base ??= href
-      else if (!/\bnofollow\b/i.test(tag.attributes.get('rel') ?? '')) hrefs.push(href)
-      continue
+      if (name === 'base') base ??= href || undefined
+      else if (link && href && !/\bnofollow\b/i.test(tag.attributes.get('rel') ?? '')) hrefs.push(href)
+      if (link) continue
     }
     // `<!-->` and `<!--->` are whole comments.
     if (!name) end = /^-?>/.test(html.slice(from, from + 2)) ? from : html.indexOf('-->', from)

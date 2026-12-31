@@ -171,9 +171,12 @@ async function unroll(page: Page): Promise<void> {
   const waiting = new Set<Request>(), end = Date.now() + 3000
   page.on('request', (request) => { if (/^(fetch|xhr|document|script)$/.test(request.resourceType())) waiting.add(request) })
   for (const event of ['requestfinished', 'requestfailed']) page.on(event, (request) => { waiting.delete(request) })
-  await page.setViewportSize({ ...WINDOW, height: Math.min(height, TALL) })
-  // Until nothing has changed for a while and nothing is on its way.
+  // Until nothing has changed for a while and nothing is on its way. What has loaded may make the page taller.
+  let shown = WINDOW.height, wanted = Math.min(height, TALL)
   do {
+    if (wanted > shown) await page.setViewportSize({ ...WINDOW, height: shown = wanted })
+    // All of it is there to see, so nothing scrolls. Some pages wait for that.
+    await page.evaluate(() => { document.dispatchEvent(new Event('scroll', { bubbles: true })) }, undefined)
     await page.evaluate((limit: number) => new Promise<void>((done) => {
       const finish = () => { observer.disconnect(); clearTimeout(timer); clearTimeout(last); done() }
       const observer = new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(finish, 400) })
@@ -181,7 +184,8 @@ async function unroll(page: Page): Promise<void> {
       const last = setTimeout(finish, limit)
       observer.observe(document, { childList: true, subtree: true, characterData: true })
     }), Math.max(end - Date.now(), 0))
-  } while (waiting.size && Date.now() < end)
+    wanted = Math.min(await page.evaluate(() => document.documentElement.scrollHeight, undefined), TALL)
+  } while ((waiting.size || wanted > shown) && Date.now() < end)
 }
 
 export async function withPlaywright({ timeout = 30_000, headers, waitFor }: WebOptions, start: URL, allowed: (url: string) => boolean, { texts, whole = true }: Wanted = {}): Promise<Loader> {

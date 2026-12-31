@@ -22,6 +22,8 @@ const pages = {
   '/wrapped': '<h1>T</h1><iframe src="/in/wrapper" width=600 height=400></iframe><iframe src="/in/made" width=600 height=400></iframe>', '/in/wrapper': '<iframe src="/in/frame" width=500 height=300></iframe>',
   '/in/made': '<x-b></x-b><script>customElements.define("x-b",class extends HTMLElement{constructor(){super();this.attachShadow({mode:"open"}).innerHTML="<p>made in a frame</p>"}})</script>',
   '/tall': `<h1>T</h1><div style="height:4000px"></div><div id=s style="height:20px"></div>${late}`, '/more': '<p>scrolled to</p>',
+  '/feed': '<h1>T</h1><div style="height:900px"></div><script>let n=0;addEventListener("scroll",()=>{if(n<3&&scrollY+innerHeight>=document.documentElement.scrollHeight-1){const p=document.createElement("p");p.style.height="500px";p.textContent="part "+ ++n;document.body.append(p)}})</script>',
+  '/framesets': '<title>T</title><frameset rows="50%,50%"><frame src="/in/frame"><frameset cols="50%,50%"><frame src="/in/small"><frame src="/in/wrapper"></frameset><noframes>no frames</noframes></frameset>',
   '/hangs': '<h1>T</h1><p>there</p><img src="/never">',
   '/readme.md': [200, '# T\n\n<b>a</b> \\*b\n', 'text/markdown; charset=utf-8'], '/a.txt': [200, 'a < b\n', 'text/plain'],
   '/refused': [403, '<p>no</p>'], '/gone': [404, 'none'],
@@ -59,8 +61,14 @@ test('reads frames that have only a frame or a web component in them', { skip },
   assert.equal(await read('/wrapped'), `# T\n\nframed [link](${base}/in/next)\n\nmade in a frame\n`)
 })
 
+test('reads the frames of a frameset', { skip }, async () => {
+  const link = `framed [link](${base}/in/next)\n`
+  assert.equal(await read('/framesets'), `${link}\npixel\n\n${link}`)
+})
+
 test('reads what only loads when it is scrolled to', { skip }, async () => {
   assert.equal(await read('/tall'), '# T\n\nscrolled to\n')
+  assert.equal(await read('/feed'), '# T\n\npart 1\n\npart 2\n\npart 3\n')
 })
 
 test('takes a page that never finishes loading', { skip }, async () => {

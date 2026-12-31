@@ -205,7 +205,7 @@ test('a browser for the pages that need one', async () => {
 
 test('links are read as browsers read them', async () => {
   const { base } = await serve({
-    '/': '<a title="a > b" href="/a">x</a><a title="see href=/no" href=/b>x</a><!--><a href=/c>x</a><!-- <a href=/no>x</a> --><a data-href=/no\nhref = \'/d\'>x</a><a href=/e rel="x nofollow">x</a>',
+    '/': '<a title="a > b" href="/a">x</a><a title="see href=/no" href=/b>x</a><!--><a href=/c>x</a><!-- <a href=/no>x</a> --><a data-href=/no\nhref = \'/d\'>x</a><a href=/e rel="x nofollow">x</a><p title="<a href=/no>">x</p><textarea><a href=/no></textarea>',
     ...Object.fromEntries(['/a', '/b', '/c', '/d', '/e', '/no'].map(path => [path, path])),
   })
   assert.deepEqual(paths(await crawlSite(base)), ['/', '/a', '/b', '/c', '/d'])

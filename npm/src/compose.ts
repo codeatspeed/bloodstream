@@ -18,7 +18,7 @@ const ADS = /(^|\.)(doubleclick\.net|googlesyndication\.com|googletagmanager\.co
 const MUCH = 200
 
 /** Whether `page.content()` would leave something out. Runs in the page. */
-const incomplete = () => [...document.querySelectorAll('*')].some(element => element.shadowRoot || element.localName === 'iframe')
+const incomplete = () => [...document.querySelectorAll('*')].some(element => element.shadowRoot || /^i?frame$/.test(element.localName))
 
 /** How much text there is, in characters. `innerText` leaves out what is in web components. Runs in the page. */
 const amount = () => {
@@ -45,11 +45,11 @@ function serialize({ inner, mark }: { inner: boolean; mark: string }): string {
     if (node.nodeType === 3) return raw.test(node.parentElement?.localName ?? '') ? (node as Text).data : escape((node as Text).data)
     if (node.nodeType !== 1) return ''
     const element = node as HTMLElement, name = element.localName
-    if (name === 'iframe') {
+    if (name === 'iframe' || name === 'frame') {
       const at = element.getAttribute(mark)
       return at === null ? '' : `<div ${mark}="${at}"></div>`
     }
-    if (name === 'template') return ''
+    if (name === 'template' || name === 'noframes') return ''
     if (name === 'slot' && element.getRootNode() instanceof ShadowRoot) {
       const given = (element as HTMLSlotElement).assignedNodes()
       return all(given.length ? given : element.childNodes)
@@ -61,7 +61,7 @@ function serialize({ inner, mark }: { inner: boolean; mark: string }): string {
       attributes += ` ${key}="${(typeof whole === 'string' ? whole : value).replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"`
     }
     // The page has its own <main>.
-    const tag = inner && name === 'main' ? 'div' : name
+    const tag = (inner && name === 'main') || name === 'frameset' ? 'div' : name
     return `<${tag}${attributes}>` + (empty.test(name) ? '' : `${all((element.shadowRoot ?? element).childNodes)}</${tag}>`)
   }
   return inner ? all(document.body.childNodes) : `<!doctype html>${show(document.documentElement)}`

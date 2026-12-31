@@ -1,0 +1,12 @@
+{
+  "name": "bloodstream-tear",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "pretest": "node ../parity/setup.mjs && node prepare.mjs",
+    "test": "node run.mjs"
+  },
+  "devDependencies": {
+    "@anomaly/tear": "0.4.0"
+  }
+}

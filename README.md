@@ -123,7 +123,12 @@ missed targets.
 sh scripts/build.sh                           # dist/ and the npm package in npm/
 blood test                                    # the engine
 cd test/parity && npm install && npm test     # the package, as npm would install it
+cd test/tear && npm ci && npm test            # the same with random input: `npm test -- RUNS SEED`
 ```
+
+The tests in `test/tear` use [Tear](https://github.com/anomalyco/tear). They also need `npm --prefix npm ci`
+and Bun. Those that open pages in a real browser run if Playwright is there:
+`cd test/parity && npm install --no-save playwright && npx playwright install chromium`.
 
 The program is built and tested for macOS (Apple silicon), Linux (x64 and arm64) and Windows (x64). The
 package uses WASM everywhere else. macOS on Intel is blocked by a [compiler bug](REPRO.md).

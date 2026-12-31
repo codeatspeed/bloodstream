@@ -32,3 +32,5 @@ test/parity/package/
 test/parity/.wrangler/
 test/parity/site-*/
 test/parity/runtime-*/
+test/tear/node_modules/
+test/tear/built/

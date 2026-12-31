@@ -75,13 +75,13 @@
   "size": [
     {
       "file": "bloodstream.wasm",
-      "raw": 78142,
-      "gzip": 36617
+      "raw": 67076,
+      "gzip": 32584
     },
     {
       "file": "bloodstream-interact.wasm (loaded on demand)",
-      "raw": 90091,
-      "gzip": 38928
+      "raw": 81347,
+      "gzip": 36034
     },
     {
       "file": "mdream 2.3.0 edge",
@@ -95,8 +95,8 @@
     },
     {
       "file": "bloodstream CLI",
-      "raw": 776304,
-      "gzip": 392916
+      "raw": 743472,
+      "gzip": 374920
     }
   ],
   "cli": [

@@ -35,8 +35,8 @@ As a check on the setup, mdream's Rust library took 0.33, 0.35 and 5.45 ms here 
 | Token reduction, `--minimal` | 70–92 % | 76.0–95.4 % on five of seven pages | **missed on two** |
 | Token reduction, `--minimal --no-links` | 70–92 % | 74.0–96.1 % on six of seven pages | **missed on one** |
 | Body text lost | none | none | met |
-| WASM | < 80 KB raw | 78.1 KB raw, 36.6 KB gzip | met, without interact mode |
-| Stripped CLI | < 3 MB | 0.78 MB | met |
+| WASM | < 80 KB raw | 67.1 KB raw, 32.6 KB gzip | met, without interact mode |
+| Stripped CLI | < 3 MB | 0.74 MB | met |
 
 The 1.4 ms target is out of reach on this machine, where an empty C program already takes 1.32 ms.
 
@@ -110,7 +110,7 @@ Median ms, the mean of two runs of `node bench/run.mjs pure`, in the order porta
 
 `RUSTFLAGS="-C target-cpu=native"` did not help mdream here: it took 0.5 % longer on average, and 0.2 % longer with its minimal mode, which is within the noise, and bloodstream did not gain either. The WASM results do not depend on any of this, because both modules are portable bytecode that the same engine compiles.
 
-The stripped bloodstream program has 776,304 bytes either way. The mdream one has 699,936 bytes, and 699,968 for this machine.
+The stripped bloodstream program has 743,472 bytes either way. The mdream one has 699,936 bytes, and 699,968 for this machine.
 
 Two differences remain. bloodstream is built with a profile and mdream is not, as described above. And on Intel and AMD, Blood’s default already uses AVX2, where Rust’s stays with SSE2. The programs in the npm package are built without AVX2 (`BLOOD_CPU=x86-64-v2`), so that they run on older processors. There are no results for those chips here, and a fair comparison on them would need `-C target-cpu=x86-64-v3` for mdream.
 
@@ -216,11 +216,11 @@ The large `--minimal` gap on Wikipedia comes from dropping more, not from denser
 
 | File | Raw bytes | gzip |
 | --- | ---: | ---: |
-| `bloodstream.wasm` | **78,142** | **36,617** |
-| `bloodstream-interact.wasm`, loaded only when `interact()` is called | 90,091 | 38,928 |
+| `bloodstream.wasm` | **67,076** | **32,584** |
+| `bloodstream-interact.wasm`, loaded only when `interact()` is called | 81,347 | 36,034 |
 | mdream edge WASM | 292,813 | 129,178 |
 | mdream markdown-only WASM | 235,323 | 103,509 |
-| `bloodstream` CLI, macOS arm64, stripped | 776,304 | 392,916 |
+| `bloodstream` CLI, macOS arm64, stripped | 743,472 | 374,920 |
 
 `bloodstream.wasm` has conversion, streaming, `--minimal`, selectors and frontmatter. Interact mode is a second file because one module with both was over 80 KB.
 

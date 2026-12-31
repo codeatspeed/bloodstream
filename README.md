@@ -10,7 +10,7 @@ Rust addon, on all seven of mdream’s own test pages.**
 [Run the comparison in your browser](https://codeatspeed.github.io/bloodstream/benchmarks/#live).
 
 It turns web pages into GitHub Flavored Markdown for language models and docs. It reads the bytes once,
-builds no DOM, and streams. The same engine is a command line program, a 78 KB WASM module and a
+builds no DOM, and streams. The same engine is a command line program, a 67 KB WASM module and a
 TypeScript package.
 
 [Guide](docs/guide.md) · [Playground](https://codeatspeed.github.io/bloodstream/playground/) ·
@@ -110,7 +110,7 @@ missed targets.
 | --- | --- | --- |
 | `o200k_base` tokens saved, minimal mode | **51.3–95.4 %** | 44.3–95.2 % |
 | The same with `--no-links` | 69.6–96.1 % | |
-| WASM, raw / gzip | **78.1 / 36.6 KB** | 292.8 / 129.2 KB (edge), 235.3 / 103.5 KB (markdown-only) |
+| WASM, raw / gzip | **67.1 / 32.6 KB** | 292.8 / 129.2 KB (edge), 235.3 / 103.5 KB (markdown-only) |
 | CLI peak memory | 2.1–2.6 MiB | 2.1–2.7 MiB |
 
 ## Build

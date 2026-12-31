@@ -20,6 +20,22 @@ const MUCH = 200
 /** Whether `page.content()` would leave something out. Runs in the page. */
 const incomplete = () => [...document.querySelectorAll('*')].some(element => element.shadowRoot || element.localName === 'iframe')
 
+/** How much text there is, in characters. `innerText` leaves out what is in web components. Runs in the page. */
+const amount = () => {
+  const of = (node: Node): number => node.nodeType === 3 ? (node as Text).data.trim().length
+    : /^(script|style|template)$/.test((node as Element).localName) ? 0 : (node as HTMLElement).innerText?.trim().length ?? 0
+  const within = (root: ParentNode): number => {
+    let n = 0
+    for (const { shadowRoot } of root.querySelectorAll('*')) {
+      if (!shadowRoot) continue
+      for (const node of shadowRoot.childNodes) n += of(node)
+      n += within(shadowRoot)
+    }
+    return n
+  }
+  return document.body ? of(document.body) + within(document) : 0
+}
+
 /** Runs in the page, so it cannot use anything from outside. `inner`: only the body, to go into another page. */
 function serialize({ inner, mark }: { inner: boolean; mark: string }): string {
   const empty = /^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/, raw = /^(script|style|noscript|xmp|noembed|noframes)$/
@@ -51,33 +67,34 @@ function serialize({ inner, mark }: { inner: boolean; mark: string }): string {
   return inner ? all(document.body.childNodes) : `<!doctype html>${show(document.documentElement)}`
 }
 
-/** A frame may never answer. */
-const soon = <T>(work: Promise<T>) => {
+/** A frame may never answer. One inside another gives up earlier, so that the other one is not lost with it. */
+const soon = <T>(work: Promise<T>, depth: number) => {
   let timer: ReturnType<typeof setTimeout>
-  return Promise.race([work, new Promise<undefined>((done) => { timer = setTimeout(done, 3000, undefined) })]).finally(() => clearTimeout(timer))
+  return Promise.race([work, new Promise<undefined>((done) => { timer = setTimeout(done, 3000 - 1000 * depth, undefined) })]).finally(() => clearTimeout(timer))
 }
 
 const hostOf = (url: string) => { try { return new URL(url).hostname } catch { return '' } }
 
-async function content(frame: Frame, depth: number): Promise<string> {
+/** `framed`: whether there are frames in it that were worth reading. */
+async function content(frame: Frame, depth: number): Promise<{ html: string; framed: boolean }> {
   const parts = await Promise.all(frame.childFrames().map((child, index) => soon((async () => {
     const host = hostOf(child.url())
     if (depth >= 3 || ADS.test(host)) return
     const element = await child.frameElement(), box = await element.boundingBox()
     if (!box || box.width < 300 || box.height < 100) return
-    const length = await child.evaluate(() => document.body?.innerText.trim().length ?? 0, undefined)
-    if (length < (!host || host === hostOf(frame.url()) ? 1 : MUCH)) return
-    const html = await content(child, depth + 1)
+    const length = await child.evaluate(amount, undefined)
+    const { html, framed } = await content(child, depth + 1)
+    if (!framed && length < (!host || host === hostOf(frame.url()) ? 1 : MUCH)) return
     await element.evaluate((target, [name, at]) => target.setAttribute(name, at), [MARK, String(index)])
     return html
-  })()).catch(() => undefined)))
+  })(), depth).catch(() => undefined)))
   let html = await frame.evaluate(serialize, { inner: depth > 0, mark: MARK })
   for (const [index, part] of parts.entries()) if (part !== undefined) html = html.replace(`<div ${MARK}="${index}"></div>`, () => `<div>${part}</div>`)
-  return html
+  return { html, framed: parts.some(part => part !== undefined) }
 }
 
 /** The whole page as HTML, or nothing if `page.content()` has everything. */
 export async function composed(page: { mainFrame(): Frame }): Promise<string | undefined> {
   const main = page.mainFrame()
-  return await main.evaluate(incomplete, undefined) ? content(main, 0) : undefined
+  return await main.evaluate(incomplete, undefined) ? (await content(main, 0)).html : undefined
 }

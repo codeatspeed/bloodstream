@@ -142,13 +142,15 @@ priv fn push_unit(mut units: Vec<Unit>, b: [u8], from: u64, to: u64, heading: bo
 priv fn split_line(mut units: Vec<Unit>, b: [u8], from: u64, to: u64, budget: u64) {
     let start = from
     while start < to {
-        if estimate_tokens(b[start..to]) <= budget {
+        // Far enough to be too much, but not all of a line that may be very long.
+        let hi = if budget < (to - start) / 8 { start + 8 * budget } else { to }
+        while hi < to && estimate_tokens(b[start..hi]) <= budget { hi = std.num.min(start + 2 * (hi - start), to) }
+        if hi == to && estimate_tokens(b[start..to]) <= budget {
             push_unit(mut units, b, start, to, false)
             return
         }
         // Largest prefix that fits, by bisection on byte offsets.
         let lo = start
-        let hi = to
         while hi - lo > 1 {
             let mid = lo + (hi - lo) / 2
             if estimate_tokens(b[start..mid]) <= budget { lo = mid } else { hi = mid }

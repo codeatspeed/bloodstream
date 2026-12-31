@@ -216,3 +216,13 @@ test "frontmatter is valid YAML in a fixed order" {
     both("<svg><title>icon</title></svg><meta property=og:title content=T><p>x", o, "---\ntitle: \"T\"\n---\n\nx\n")
     both("<p>x", o, "x\n")
 }
+
+test "only `<!--` starts a comment that needs `-->`" {
+    md("a</-- some text>b</-- c>d", "abd\n")
+    md("a<?-- some text>b<?-- c>d", "abd\n")
+    md("a<!-- some > text -->b", "ab\n")
+}
+
+test "a description cannot break out of its image" {
+    md("<img src=i alt=\"a\\\"> <img src=i alt='`b'> ` c", "![a\\\\](i) ![\\`b](i) \\` c\n")
+}

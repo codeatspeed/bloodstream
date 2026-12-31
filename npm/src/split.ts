@@ -158,9 +158,12 @@ function scan(b: Uint8Array, budget: number): Unit[] {
 /** Cut one overlong line after sentences where possible, else after words, else anywhere. */
 function splitLine(b: Uint8Array, start: number, to: number, budget: number, push: (from: number, to: number, heading: boolean) => void): void {
   while (start < to) {
-    if (estimate(b, start, to) <= budget) return push(start, to, false)
+    // Far enough to be too much, but not all of a line that may be very long.
+    let hi = Math.min(start + 8 * budget, to)
+    while (hi < to && estimate(b, start, hi) <= budget) hi = Math.min(start + 2 * (hi - start), to)
+    if (hi === to && estimate(b, start, to) <= budget) return push(start, to, false)
     // Largest prefix that fits, by bisection on byte offsets.
-    let lo = start, hi = to
+    let lo = start
     while (hi - lo > 1) {
       const mid = lo + Math.trunc((hi - lo) / 2)
       if (estimate(b, start, mid) <= budget) lo = mid

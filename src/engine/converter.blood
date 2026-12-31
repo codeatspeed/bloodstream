@@ -391,7 +391,8 @@ priv fn feed(mut c: StreamConverter, data: [u8], eof: bool) -> u64 {
         let end = markup_end(data, i)
         if end == 0 {
             if eof { return n }
-            if data[i + 2] == '-' && data[i + 3] == '-' {
+            // Not `</--` or `<?--`, which end at the first `>`.
+            if b == '!' && data[i + 2] == '-' && data[i + 3] == '-' {
                 c.in_comment = true
                 i += 4
                 continue
@@ -1735,7 +1736,7 @@ priv fn image(mut c: StreamConverter, data: [u8], from: u64, to: u64) {
         return
     }
     for b in label.view_of() {
-        if b == '[' || b == ']' || (b == '|' && c.row) { c.out.put('\\') }
+        if b == '[' || b == ']' || b == '`' || b == '\\' || (b == '|' && c.row) { c.out.put('\\') }
         c.out.put(b)
     }
     c.out.put2(']', '(')

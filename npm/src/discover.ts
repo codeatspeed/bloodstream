@@ -5,37 +5,52 @@ const AGENT = 'bloodstream', MAX_SITEMAP = 52_428_800, MAX_SITEMAPS = 500
 
 export interface Rules { allows(url: URL): boolean; delay: number; sitemaps: string[] }
 
+/**
+ * Whether a path begins like this, where `*` is anything and a `$` at the end is the end. Not a regular expression,
+ * because one with many stars could keep a crawl busy for hours.
+ */
+function pattern(path: string): (text: string) => boolean {
+  const whole = path.endsWith('$'), [first, ...rest] = (whole ? path.slice(0, -1) : path).split('*'), last = whole ? rest.pop() : undefined
+  return (text) => {
+    if (!text.startsWith(first)) return false
+    let at = first.length
+    // The first place where a part fits leaves the most for those after it.
+    for (const part of rest) {
+      const found = text.indexOf(part, at)
+      if (found < 0) return false
+      at = found + part.length
+    }
+    return !whole || (last === undefined ? at === text.length : text.length - last.length >= at && text.endsWith(last))
+  }
+}
+
 /** robots.txt as RFC 9309 has it: the longest matching rule wins, and `Allow` wins a tie. */
 export function parseRobots(text: string, agent = AGENT): Rules {
   const groups: { agents: string[]; rules: { allow: boolean; path: string }[]; delay: number }[] = [], sitemaps: string[] = []
   let inAgents = false
   for (const line of text.split(/\r\n?|\n/)) {
-    const raw = line.slice(0, 4096)
-    const [, key = '', value = ''] = /^\s*([a-z-]+)\s*:\s*(.*?)\s*(?:#.*)?$/i.exec(raw) ?? []
-    const name = key.toLowerCase(), group = groups[groups.length - 1]
+    const [raw] = line.slice(0, 4096).split('#', 1), colon = raw.indexOf(':')
+    const name = colon < 0 ? '' : raw.slice(0, colon).trim().toLowerCase(), value = raw.slice(colon + 1).trim(), group = groups[groups.length - 1]
     if (name === 'sitemap') sitemaps.push(value)
     else if (name === 'user-agent') {
       if (inAgents) group.agents.push(value.toLowerCase())
       else groups.push({ agents: [value.toLowerCase()], rules: [], delay: 0 })
       inAgents = true
-    } else if (name && group) {
+    } else if (/^[a-z-]+$/.test(name) && group) {
       inAgents = false
       if ((name === 'allow' || name === 'disallow') && value) group.rules.push({ allow: name === 'allow', path: value })
       else if (name === 'crawl-delay') group.delay = Number(value) || 0
     }
   }
   const named = groups.filter(g => g.agents.includes(agent)), mine = named.length ? named : groups.filter(g => g.agents.includes('*'))
-  const rules = mine.flatMap(g => g.rules).map(({ allow, path }) => {
-    const source = path.replace(/[\\^.|+?()[\]{}]|\$(?!$)|\*/g, m => m === '*' ? '.*' : '\\' + m)
-    return { allow, length: path.length, match: new RegExp('^' + source) }
-  })
+  const rules = mine.flatMap(g => g.rules).map(({ allow, path }) => ({ allow, length: path.length, matches: pattern(path) }))
   return {
     sitemaps,
     delay: Math.max(0, ...mine.map(g => g.delay)),
     allows(url) {
       const path = url.pathname + url.search
       let best = { allow: true, length: -1 }
-      for (const rule of rules) if (rule.match.test(path) && (rule.length > best.length || (rule.length === best.length && rule.allow))) best = rule
+      for (const rule of rules) if (rule.matches(path) && (rule.length > best.length || (rule.length === best.length && rule.allow))) best = rule
       return best.allow
     },
   }
@@ -54,15 +69,53 @@ function attribute(tag: string, name: string): string | undefined {
   return m ? entities(m[1] ?? m[2] ?? m[3]).trim() : undefined
 }
 
+const BETWEEN = /[\s/]*/y, NAME = /[^\s/>][^\s/>=]*/y, VALUE = /\s*=\s*(?:(["'])|([^\s>]*))/y
+
+/** The attributes of a tag, from after its name, and where it ends. Nothing if it does not. */
+function readTag(html: string, at: number): { end: number; attributes: Map<string, string> } | undefined {
+  const attributes = new Map<string, string>()
+  const next = (what: RegExp) => {
+    what.lastIndex = at
+    const found = what.exec(html)
+    if (found) at = what.lastIndex
+    return found
+  }
+  for (;;) {
+    next(BETWEEN)
+    if (html[at] === '>') return { end: at + 1, attributes }
+    const name = next(NAME)?.[0].toLowerCase()
+    if (!name) return
+    const [, quote, plain = ''] = next(VALUE) ?? []
+    let value = plain
+    if (quote) {
+      const close = html.indexOf(quote, at)
+      if (close < 0) return
+      value = html.slice(at, close)
+      at = close + 1
+    }
+    if (!attributes.has(name)) attributes.set(name, entities(value).trim())
+  }
+}
+
 /** Addresses of the links in a page. Goes through it once, also when the page is made to be slow to read. */
 export function linksIn(html: string, page: URL): string[] {
-  const hrefs: string[] = [], start = /<(?:!--|(script|style|template|a|base)(?=[\s>]))/gi
+  const hrefs: string[] = [], start = /<(?:!--|(script|style|template|a|base)(?=[\s/>]))/gi
   let base: string | undefined
   for (let m; (m = start.exec(html));) {
     const name = m[1]?.toLowerCase(), from = start.lastIndex
     let end
-    if (!name) end = html.indexOf('-->', from)
-    else if (name === 'a' || name === 'base') end = html.indexOf('>', from)
+    if (name === 'a' || name === 'base') {
+      const tag = readTag(html, from)
+      if (!tag) break
+      start.lastIndex = tag.end
+      const href = tag.attributes.get('href')
+      if (!href) continue
+      if (name === 'base') base ??= href
+      else if (!/\bnofollow\b/i.test(tag.attributes.get('rel') ?? '')) hrefs.push(href)
+      continue
+    }
+    // `<!-->` and `<!--->` are whole comments.
+    if (!name) end = /^-?>/.test(html.slice(from, from + 2)) ? from : html.indexOf('-->', from)
     else {
       const close = new RegExp(`</${name}`, 'gi')
       close.lastIndex = from
@@ -71,11 +124,6 @@ export function linksIn(html: string, page: URL): string[] {
     // What is not closed goes on to the end of the page.
     if (end < 0) break
     start.lastIndex = end
-    if (name !== 'a' && name !== 'base') continue
-    const tag = html.slice(m.index, end + 1), href = attribute(tag, 'href')
-    if (!href) continue
-    if (name === 'base') base ??= href
-    else if (!/\bnofollow\b/i.test(attribute(tag, 'rel') ?? '')) hrefs.push(href)
   }
   return hrefs.flatMap((href) => {
     try { return [new URL(href, base ? new URL(base, page) : page).href] } catch { return [] }
@@ -123,7 +171,7 @@ function parseSitemap(text: string, address: string): { maps: string[]; pages: s
   const index = /<(?:\w+:)?sitemapindex[\s>]/i.test(text)
   if (index || /<(?:\w+:)?urlset[\s>]/i.test(text)) {
     // Not <image:loc>, which is a picture on a page.
-    const found = [...text.matchAll(/<(?!image:)(?:\w{1,20}:)?loc>([\s\S]{0,4096}?)<\/(?:\w{1,20}:)?loc>/gi)].map(m => content(m[1]))
+    const found = [...text.matchAll(/<(?!image:)(?:\w{1,20}:)?loc>((?:[^<]|<!\[CDATA\[){0,4096})<\/(?:\w{1,20}:)?loc>/gi)].map(m => content(m[1]))
     return index ? { maps: found, pages: [] } : { maps: [], pages: found }
   }
   const pages: string[] = []
@@ -132,7 +180,7 @@ function parseSitemap(text: string, address: string): { maps: string[]; pages: s
     for (const rest of text.split(/<(?:item|entry)[\s>]/i).slice(1)) {
       const [item] = rest.split(/<\/(?:item|entry)>/i, 1), links = [...item.matchAll(/<link\s[^<>]*>/gi)].map(([tag]) => tag)
       const atom = links.find(tag => /^(alternate)?$/.test(attribute(tag, 'rel') ?? ''))
-      add(content(/<link>([\s\S]{0,4096}?)<\/link>/i.exec(item)?.[1] ?? '') || (atom && attribute(atom, 'href')))
+      add(content(/<link>((?:[^<]|<!\[CDATA\[){0,4096})<\/link>/i.exec(item)?.[1] ?? '') || (atom && attribute(atom, 'href')))
     }
     return { maps: [], pages }
   }

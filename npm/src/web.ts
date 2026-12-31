@@ -195,11 +195,20 @@ export async function withPlaywright({ timeout = 30_000, headers, waitFor }: Web
   } catch {
     throw new Error(PLAYWRIGHT_HINT)
   }
-  const browser = await library.chromium.launch(), context = await browser.newContext({ userAgent: browserAgent(browser.version()), viewport: WINDOW })
-  if (headers) {
-    const own = Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]))
-    await context.route(url => trusted(url, start), route => route.continue({ headers: { ...route.request().headers(), ...own } }))
+  const browser = await library.chromium.launch()
+  const open = async () => {
+    const context = await browser.newContext({ userAgent: browserAgent(browser.version()), viewport: WINDOW })
+    if (headers) {
+      const own = Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]))
+      await context.route(url => trusted(url, start), route => route.continue({ headers: { ...route.request().headers(), ...own } }))
+    }
+    return context
   }
+  // Nobody else can close it when this fails.
+  const context = await open().catch(async (error) => {
+    await browser.close().catch(() => {})
+    throw error
+  })
   return {
     async load(url, _known, text) {
       const page = await context.newPage()

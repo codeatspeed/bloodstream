@@ -64,6 +64,9 @@ test('splitMarkdown keeps the text, the limit, code and tables', () => {
   assert.deepEqual(splitMarkdown('# A\n\ntext\n'), [{ text: '# A\n\ntext\n', tokens: 5 }])
   assert.deepEqual(splitMarkdown(' \n'), [])
   assert.throws(() => splitMarkdown('x', { maxTokens: 0 }), TypeError)
+  const start = performance.now()
+  assert.equal(splitMarkdown('a'.repeat(1_000_000), { maxTokens: 10 }).map(c => c.text.trim()).join('').length, 1_000_000)
+  assert.ok(performance.now() - start < 5000)
 })
 
 test('generateLlmsTxt writes an index and a full text', () => {

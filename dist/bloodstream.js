@@ -330,8 +330,10 @@ function scan(b, budget) {
 }
 function splitLine(b, start2, to, budget, push) {
   while (start2 < to) {
-    if (estimate(b, start2, to) <= budget) return push(start2, to, false);
-    let lo = start2, hi = to;
+    let hi = Math.min(start2 + 8 * budget, to);
+    while (hi < to && estimate(b, start2, hi) <= budget) hi = Math.min(start2 + 2 * (hi - start2), to);
+    if (hi === to && estimate(b, start2, to) <= budget) return push(start2, to, false);
+    let lo = start2;
     while (hi - lo > 1) {
       const mid = lo + Math.trunc((hi - lo) / 2);
       if (estimate(b, start2, mid) <= budget) lo = mid;

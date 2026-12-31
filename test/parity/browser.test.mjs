@@ -19,6 +19,8 @@ const pages = {
   '/component': '<h1>T</h1><x-a><b slot=name>named</b><i>rest</i></x-a><p>a &lt;b&gt; &amp;amp;</p><script>customElements.define("x-a",class extends HTMLElement{constructor(){super();this.attachShadow({mode:"open"}).innerHTML="<style>p{color:red}</style><p>shadow <slot name=name></slot></p><slot></slot><slot name=none>fallback</slot>"}})</script>',
   '/frames': '<main><p>before</p><iframe src="/in/frame" width=600 height=400></iframe><p>after</p></main><iframe src="/in/small" width=20 height=20></iframe>',
   '/in/frame': '<main><p>framed <a href="next">link</a></p></main>', '/in/small': '<p>pixel</p>',
+  '/wrapped': '<h1>T</h1><iframe src="/in/wrapper" width=600 height=400></iframe><iframe src="/in/made" width=600 height=400></iframe>', '/in/wrapper': '<iframe src="/in/frame" width=500 height=300></iframe>',
+  '/in/made': '<x-b></x-b><script>customElements.define("x-b",class extends HTMLElement{constructor(){super();this.attachShadow({mode:"open"}).innerHTML="<p>made in a frame</p>"}})</script>',
   '/tall': `<h1>T</h1><div style="height:4000px"></div><div id=s style="height:20px"></div>${late}`, '/more': '<p>scrolled to</p>',
   '/hangs': '<h1>T</h1><p>there</p><img src="/never">',
   '/readme.md': [200, '# T\n\n<b>a</b> \\*b\n', 'text/markdown; charset=utf-8'], '/a.txt': [200, 'a < b\n', 'text/plain'],
@@ -51,6 +53,10 @@ test('reads what is in web components', { skip }, async () => {
 
 test('reads frames in their place, and not the small ones', { skip }, async () => {
   assert.equal(await read('/frames'), `before\n\nframed [link](${base}/in/next)\n\nafter\n`)
+})
+
+test('reads frames that have only a frame or a web component in them', { skip }, async () => {
+  assert.equal(await read('/wrapped'), `# T\n\nframed [link](${base}/in/next)\n\nmade in a frame\n`)
 })
 
 test('reads what only loads when it is scrolled to', { skip }, async () => {

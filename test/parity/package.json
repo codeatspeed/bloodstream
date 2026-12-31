@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node setup.mjs && node --test"
+    "test": "node setup.mjs && node --test",
+    "live": "node setup.mjs && node --test ../live/live.test.mjs"
   },
   "devDependencies": {
     "hono": "^5.0.5",

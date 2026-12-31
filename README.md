@@ -124,6 +124,7 @@ sh scripts/build.sh                           # dist/ and the npm package in npm
 blood test                                    # the engine
 cd test/parity && npm install && npm test     # the package, as npm would install it
 cd test/tear && npm ci && npm test            # the same with random input: `npm test -- RUNS SEED`
+cd test/parity && npm run live                # real sites, which needs the internet
 ```
 
 The tests in `test/tear` use [Tear](https://github.com/anomalyco/tear). They also need `npm --prefix npm ci`

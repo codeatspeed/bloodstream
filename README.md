@@ -5,12 +5,12 @@
 
 ⚠️ Built in pre-alpha Blood. Single-pass, zero-dependency HTML-to-Markdown engine.
 
-**As WASM, bloodstream converts HTML 1.3 to 4.2 times as fast from Node as mdream does as a native
+**As WASM, bloodstream converts HTML 1.3 to 4.3 times as fast from Node as mdream does as a native
 Rust addon, on all seven of mdream’s own test pages.**
 [Run the comparison in your browser](https://codeatspeed.github.io/bloodstream/benchmarks/#live).
 
 It turns web pages into GitHub Flavored Markdown for language models and docs. It reads the bytes once,
-builds no DOM, and streams. The same engine is a command line program, a 67 KB WASM module and a
+builds no DOM, and streams. The same engine is a command line program, a 69 KB WASM module and a
 TypeScript package.
 
 [Guide](docs/guide.md) · [Playground](https://codeatspeed.github.io/bloodstream/playground/) ·
@@ -102,16 +102,16 @@ missed targets.
 
 | Page | From Node: bloodstream, WASM | mdream 2.3.0, native addon | Conversion alone, native: bloodstream | mdream |
 | --- | --- | --- | --- | --- |
-| Wikipedia, 166 KB | **0.31** | 0.71 | **0.099** | 0.33 |
-| GitHub Docs, 430 KB | **0.28** | 1.19 | **0.099** | 0.35 |
-| Wikipedia, 1.8 MB | **3.99** | 9.68 | **1.63** | 5.45 |
+| Wikipedia, 166 KB | **0.28** | 0.70 | **0.097** | 0.33 |
+| GitHub Docs, 430 KB | **0.27** | 1.18 | **0.100** | 0.35 |
+| Wikipedia, 1.8 MB | **3.72** | 9.61 | **1.58** | 5.43 |
 
 | | bloodstream | mdream 2.3.0 |
 | --- | --- | --- |
 | `o200k_base` tokens saved, minimal mode | **51.3–95.4 %** | 44.3–95.2 % |
 | The same with `--no-links` | 69.6–96.1 % | |
-| WASM, raw / gzip | **67.1 / 32.6 KB** | 292.8 / 129.2 KB (edge), 235.3 / 103.5 KB (markdown-only) |
-| CLI peak memory | 2.1–2.6 MiB | 2.1–2.7 MiB |
+| WASM, raw / gzip | **69.4 / 33.3 KB** | 292.8 / 129.2 KB (edge), 235.3 / 103.5 KB (markdown-only) |
+| CLI peak memory | 2.1–2.5 MiB | 2.1–2.7 MiB |
 
 ## Build
 

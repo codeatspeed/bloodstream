@@ -276,6 +276,11 @@ pub fn StreamConverter.take(mut c: StreamConverter, mut sink: std.bytes.Bytes) {
     let n = c.settled()
     if n == 0 { return }
     put_bytes(mut sink, c.out.view_range(0, n))
+    consume_output(mut c, n)
+}
+
+@inline(never)
+priv fn consume_output(mut c: StreamConverter, n: u64) {
     c.out.consume(n)
     c.item_at = rebase(c.item_at, n)
     c.mark_end = rebase(c.mark_end, n)
@@ -435,7 +440,7 @@ priv fn skip_run(mut c: StreamConverter, data: [u8], from: u64, eof: bool) -> u6
         return if eof { n } else { std.num.max(from, if n > 16 { n - 16 } else { 0 }) }
     }
     while i < n {
-        i = std.bytes.find_byte(data, i, n, '<')
+        i = seek(data, i, n, '<')
         if i + 1 >= n { break }
         let b = data[i + 1]
         // Besides its own name, `<script>` and `<style>` matter, for what they may contain.
@@ -506,7 +511,7 @@ priv fn begin_skip(mut c: StreamConverter, key: u64, raw: bool) {
 // Requests
 
 /// Ask for a break before the next content: 1 for a new line, 2 for a blank line.
-@inline
+@inline(never)
 priv fn block(mut c: StreamConverter, n: u8) {
     if c.pre {
         if c.pre_on && !c.pre_bol { pre_newline(mut c) }
@@ -552,7 +557,7 @@ priv fn flush_slow(mut c: StreamConverter) {
 }
 
 /// Write the requested break or space.
-@inline
+@inline(never)
 priv fn settle_breaks(mut c: StreamConverter) {
     if c.nl > 0 {
         if c.inline_on > 0 { suspend_inlines(mut c) }
@@ -1339,12 +1344,12 @@ priv fn is_named(data: [u8], tag: TagName, name: str) -> bool {
 /// ASP.NET makes such forms, and puts its state at the start of them.
 priv fn holds_page(data: [u8], tag: TagName, end: u64) -> bool {
     if tag.id == T_INPUT {
-        return find_attr(data, tag.end, end - 1, "name") is .Some(v) && data[v.0..v.1].eq("__VIEWSTATE")
+        return find_attr(data, tag.end, end - 1, "name") is .Some(v) && eq_bytes(data[v.0..v.1], "__VIEWSTATE")
     }
     tag.id == T_MAIN || tag.id == T_H1 || is_named(data, tag, "nav") || is_named(data, tag, "article")
 }
 
-@inline
+@inline(never)
 @overflow(wrap)
 priv fn push_frame(mut c: StreamConverter, key: u64, id: u8, aux: u64, on: bool) {
     c.stack.push(Frame { key, aux, prefix: 0, id, on })
@@ -1526,17 +1531,7 @@ priv fn finish_main(mut c: StreamConverter) {
 priv fn cut_main(mut c: StreamConverter) {
     let at = c.main_at
     while at < c.out.len() && c.out.byte(at) == '\n' { at += 1 }
-    c.out.consume(at)
-    c.item_at = rebase(c.item_at, at)
-    c.mark_end = rebase(c.mark_end, at)
-    c.code_at = rebase(c.code_at, at)
-    c.pre_at = rebase(c.pre_at, at)
-    c.row_at = rebase(c.row_at, at)
-    c.cell_at = rebase(c.cell_at, at)
-    c.cell_end = rebase(c.cell_end, at)
-    for i in 0..c.stack.len() {
-        if c.stack[i].id == T_CODE && c.stack[i].on { c.stack[i].aux = rebase(c.stack[i].aux, at) }
-    }
+    consume_output(mut c, at)
     c.main_cut = true
 }
 
@@ -1932,8 +1927,8 @@ pub fn frontmatter(m: Meta) -> std.bytes.Bytes {
     for i in 0..m.og.len() {
         let key = m.og[i].0.view_of()
         let value = m.og[i].1.view_of()
-        if m.og_index(key) != i || key.eq("url") { continue }
-        if (key.eq("title") && value.eq(m.title_or_og())) || (key.eq("description") && value.eq(m.description_or_og())) { continue }
+        if m.og_index(key) != i || eq_bytes(key, "url") { continue }
+        if (eq_bytes(key, "title") && eq_bytes(value, m.title_or_og())) || (eq_bytes(key, "description") && eq_bytes(value, m.description_or_og())) { continue }
         yaml_line(mut b, "og:", key, value)
     }
     if b.len() == 4 { b.clear() } else { puts(mut b, "---\n\n") }
@@ -1951,7 +1946,7 @@ priv fn Meta.og_value(m: Meta, name: [u8]) -> [u8] {
 
 /// Index of the first non-empty `og:` property called `name`, or the property count.
 pub fn Meta.og_index(m: Meta, name: [u8]) -> u64 {
-    for i in 0..m.og.len() { if m.og[i].1.len() > 0 && m.og[i].0.view_of().eq(name) { return i } }
+    for i in 0..m.og.len() { if m.og[i].1.len() > 0 && eq_bytes(m.og[i].0.view_of(), name) { return i } }
     m.og.len()
 }
 

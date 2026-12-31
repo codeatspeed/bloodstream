@@ -112,13 +112,15 @@ for (let i = 0; i < ents.length; i += 2) {
   if (!first.has(c)) first.set(c, [])
   first.get(c).push([ents[i], +ents[i + 1]])
 }
-// Blob: for each entity `len, name bytes, 3-byte big-endian code point`, grouped by first letter.
+// Blob: for each entity `tail_len, name[1..], 2-byte big-endian code point`, grouped by first letter.
 const blob = []
 const offs = new Array(59).fill(0)
 for (let i = 0; i < 58; i++) {
   offs[i] = blob.length
-  for (const [n, cp] of first.get(String.fromCharCode(65 + i)) ?? [])
-    blob.push(n.length, ...Buffer.from(n), cp >> 16, (cp >> 8) & 255, cp & 255)
+  for (const [n, cp] of first.get(String.fromCharCode(65 + i)) ?? []) {
+    if (cp > 0xffff) throw new Error(`entity ${n} code point ${cp} exceeds u16`)
+    blob.push(n.length - 1, ...Buffer.from(n.slice(1)), (cp >> 8) & 255, cp & 255)
+  }
 }
 offs[58] = blob.length
 

@@ -69,7 +69,7 @@ priv fn tag_end_attrs(data: [u8], from: u64) -> u64 {
             i += 1
             continue
         }
-        i = std.bytes.find_byte(data, i + 1, n, b) + 1
+        i = seek(data, i + 1, n, b) + 1
     }
     0
 }
@@ -117,7 +117,7 @@ pub fn next_attr(data: [u8], from: u64, to: u64) -> Attr {
     i += 1
     while i < end && is_space(data[i]) { i += 1 }
     if i < end && (data[i] == '"' || data[i] == '\'') {
-        let close = std.bytes.find_byte(data, i + 1, end, data[i])
+        let close = seek(data, i + 1, end, data[i])
         return Attr { name, name_end, val: i + 1, val_end: close, next: std.num.min(close + 1, end) }
     }
     let val = i
@@ -221,7 +221,7 @@ pub fn Quotes.attr(q: Quotes, data: [u8], k: u64, at: u64, to: u64) -> Attr {
 
 /// Raw value range of attribute `want`, or `None` when it is absent or has no value. For a
 /// `regular` tag only. The last one wins, as in the general loops.
-@inline
+@inline(never)
 @overflow(wrap)
 pub fn Quotes.value(q: Quotes, data: [u8], from: u64, want: [u8]) -> Option<(u64, u64)> {
     let got: Option<(u64, u64)> = .None
@@ -235,6 +235,14 @@ pub fn Quotes.value(q: Quotes, data: [u8], from: u64, want: [u8]) -> Option<(u64
         k += 2
     }
     got
+}
+
+@inline(never)
+@overflow(wrap)
+pub fn eq_bytes(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] { return false } }
+    true
 }
 
 @inline
@@ -315,7 +323,7 @@ pub fn find_raw_close(data: [u8], from: u64, key: u64) -> u64 {
     let n = data.len()
     let i = from
     while i < n {
-        i = std.bytes.find_byte(data, i, n, '<')
+        i = seek(data, i, n, '<')
         if i + 1 < n && data[i + 1] == '/' {
             let tag = tag_name(data, i + 2)
             // A name that runs to the end of the data may continue in the next chunk.

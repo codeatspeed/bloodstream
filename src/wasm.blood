@@ -89,19 +89,6 @@ pub fn bloodstream_utf8(mut text: [u8], units: u32) -> u32 {
     // Never catches up with the reading end: `out <= 3 * i` and the units start at `n`.
     let out: u64 = 0
     while i < n {
-        while i + 32 <= n {
-            let a = std.simd.u8x16.load(text, n + i * 2)
-            let b = std.simd.u8x16.load(text, n + i * 2 + 16)
-            let c = std.simd.u8x16.load(text, n + i * 2 + 32)
-            let d = std.simd.u8x16.load(text, n + i * 2 + 48)
-            if (((a | b | c | d) & wide) != std.simd.u8x16.splat(0)).any() { break }
-            let low = a.swizzle(first) | b.swizzle(second)
-            let high = c.swizzle(first) | d.swizzle(second)
-            low.store(mut text, out)
-            high.store(mut text, out + 16)
-            i += 32
-            out += 32
-        }
         while i + 16 <= n {
             let a = std.simd.u8x16.load(text, n + i * 2)
             let b = std.simd.u8x16.load(text, n + i * 2 + 16)

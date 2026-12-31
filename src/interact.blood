@@ -60,7 +60,7 @@ pub fn interact_map(html: [u8]) -> str {
     let i: u64 = 0
     while i < n {
         if html[i] != '<' {
-            let end = std.bytes.find_byte(html, i, n, '<')
+            let end = bloodstream.engine.seek(html, i, n, '<')
             add_text(mut m, html[i..end])
             i = end
             continue

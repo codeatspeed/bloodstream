@@ -23,7 +23,7 @@ export BLOOD_CC BLOOD_WASM_LD
 
 wasm() {
   blood build "$1" --target wasm32 --release --emit cdylib --opt s --lto thin -o "$RAW/$2"
-  wasm-opt -Oz --converge --strip-debug --strip-producers --enable-simd --enable-bulk-memory \
+  wasm-opt -Oz --converge --low-memory-unused --strip-debug --strip-producers --enable-simd --enable-bulk-memory \
     --enable-mutable-globals --enable-sign-ext --enable-nontrapping-float-to-int "$RAW/$2" -o "dist/$2"
   chmod 644 "dist/$2"
 }

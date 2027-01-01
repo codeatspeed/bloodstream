@@ -454,6 +454,23 @@ async function loadPages(site: Site, seeds: Seed[], follow: boolean, everywhere:
     return true
   }
 
+  /** The page that the crawl before this one has for an address. It may have come to it by a redirect, as whichever address answers first is the one that counts. */
+  let redirected: Promise<Map<string, string>> | undefined
+  const earlier = async (address: string): Promise<CachedPage | undefined> => {
+    const page = await store.earlier(address)
+    if (page) return page
+    redirected ??= (async () => {
+      const from = new Map<string, string>()
+      for (const other of store.earlierPages()) {
+        const { url, passed } = (await store.earlier(other))!
+        if (url !== other && !passed) from.set(url, other)
+      }
+      return from
+    })()
+    const from = (await redirected).get(address)
+    return from === undefined ? undefined : store.earlier(from)
+  }
+
   /** One page, from the store or the site. Nothing if it leads to one that is there already. */
   const read = async (item: Item, menu: boolean): Promise<{ at: URL; page: CachedPage; change?: Found['change'] } | undefined> => {
     const { url } = item, again = await store.saved(url.href)
@@ -462,7 +479,7 @@ async function loadPages(site: Site, seeds: Seed[], follow: boolean, everywhere:
       if (!arrives(item, at.href)) return
       return { at, page: again, change: again.change }
     }
-    const before = await store.earlier(url.href), usable = before && (!follow || before.links) ? before : undefined
+    const before = await earlier(url.href), usable = before && (!follow || before.links) ? before : undefined
     const wait = async () => {
       const host = await site.host(url.origin)
       if (!host.delay) return
@@ -481,6 +498,7 @@ async function loadPages(site: Site, seeds: Seed[], follow: boolean, everywhere:
     if (renderer) loaded = await renderer.complete(loaded, menu && follow && !linksIn(loaded.html, at).some(link => link !== at.href && here(link)))
     const { html, etag, modified } = loaded
     const { markdown, frontmatter, title, description, canonical, og } = convert(html, { minimal, links, exclude: drop, include: keep, origin: loaded.url })
+    const old = before?.url === at.href ? before : await earlier(at.href) ?? before
     let original
     try { original = canonical && own(new URL(canonical, loaded.url).href)?.href } catch { /* not an address */ }
     return {
@@ -490,7 +508,7 @@ async function loadPages(site: Site, seeds: Seed[], follow: boolean, everywhere:
         ...(original && original !== at.href && { canonical: original }),
         ...(follow && { links: [...new Set(linksIn(html, at).flatMap(link => own(link)?.href ?? []))] }),
       },
-      change: before ? (before.markdown === markdown && before.frontmatter === frontmatter ? 'unchanged' : 'changed') : 'new',
+      change: old ? (old.markdown === markdown && old.frontmatter === frontmatter ? 'unchanged' : 'changed') : 'new',
     }
   }
 
@@ -537,7 +555,7 @@ async function loadPages(site: Site, seeds: Seed[], follow: boolean, everywhere:
         failed.set(index, { url: url.href, reason })
         options.onError?.(url.href, reason)
         // What is only out of reach for now stays as it was.
-        const before = await store.earlier(url.href)
+        const before = await earlier(url.href)
         if (before && !before.passed && wanted && !gone && !/^redirects/.test(reason) && !done.has(before.url)) {
           done.add(before.url)
           aliases.set(url.href, before.url)
@@ -704,11 +722,12 @@ export async function crawlSite(start: string, options: CrawlOptions = {}): Prom
     options.onProgress?.({ phase: 'writing', done: i + 1, total: pages.length, url: page.url })
   }
 
-  const gone: string[] = [], there = new Set(found.map(page => page.from)), broken = new Set(errors.map(error => error.url))
+  const gone: string[] = [], there = new Set(found.map(page => page.from)), broken = new Set(errors.map(error => error.url)), urls = new Set(pages.map(page => page.url))
   for (const address of store.earlierPages()) {
     if (there.has(address)) continue
     const before = (await store.earlier(address))!
-    if (before.passed || resolve(address) !== address && pages.some(page => page.url === resolve(address))) continue
+    // Another address can have led to the same page this time.
+    if (before.passed || urls.has(before.url) || urls.has(resolve(address) ?? '')) continue
     // Pages that a limit kept from being asked for may still be there.
     if (!loading.limit || broken.has(address)) gone.push(address)
     else await store.save(address, before)

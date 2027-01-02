@@ -1,6 +1,6 @@
 {
   "name": "bloodstream",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "HTML to Markdown in one pass, for language models: a WASM module without dependencies, a command line program, a crawler, and adapters for Vite and web servers",
   "license": "MIT",
   "type": "module",

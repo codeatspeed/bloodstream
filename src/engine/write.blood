@@ -6,8 +6,8 @@ namespace bloodstream.engine
 @inline(never)
 pub fn put(mut out: std.bytes.Bytes, b: u8) { out.push_byte(b) }
 
-@inline(never)
-pub fn puts(mut out: std.bytes.Bytes, s: str) { out.push_str(s) }
+@inline
+pub fn puts(mut out: std.bytes.Bytes, s: str) { put_bytes(mut out, s) }
 
 @inline(never)
 pub fn put_bytes(mut out: std.bytes.Bytes, s: [u8]) { out.push_bytes(s) }
@@ -46,9 +46,24 @@ pub fn put_scalar(mut out: std.bytes.Bytes, cp: u32) {
     put(mut out, (0x80 | (cp & 63)).to_u8())
 }
 
-/// `std.bytes.find_byte` out of line, for callers that are not worth its size at every call.
+/// Offset of the first `b` in `data[from..to]`, or `min(to, data.len())`.
 @inline(never)
-pub fn seek(data: [u8], from: u64, to: u64, b: u8) -> u64 { std.bytes.find_byte(data, from, to, b) }
+@overflow(wrap)
+pub fn seek(data: [u8], from: u64, to: u64, b: u8) -> u64 {
+    let end = std.num.min(to, data.len())
+    let i = from
+    let needle = std.simd.u8x16.splat(b)
+    while i + 16 <= end {
+        let hits = (std.simd.u8x16.load(data, i) == needle).bitmask()
+        if hits != 0 { return i + hits.trailing_zeros().to_u64() }
+        i += 16
+    }
+    while i < end {
+        if data[i] == b { return i }
+        i += 1
+    }
+    i
+}
 
 /// Offset of `what` in `data[from..to]`, or `to`.
 @overflow(wrap)
@@ -56,9 +71,9 @@ pub fn find_text(data: [u8], from: u64, to: u64, what: str) -> u64 {
     let w: [u8] = what
     let i = from
     loop {
-        i = std.bytes.find_byte(data, i, to, w[0])
+        i = seek(data, i, to, w[0])
         if i + w.len() > to { return to }
-        if data[i..i + w.len()].eq(w) { return i }
+        if eq_bytes(data[i..i + w.len()], w) { return i }
         i += 1
     }
     to
@@ -131,35 +146,14 @@ pub fn Out.put_block(mut o: Out, v: simd<u8, 16>, n: u64) {
 @overflow(wrap)
 pub fn Out.put_bytes(mut o: Out, s: [u8]) {
     let n = s.len()
-    if n >= 16 {
-        let i: u64 = 0
-        while i + 16 <= n {
-            o.put_block(std.simd.u8x16.load(s, i), 16)
-            i += 16
-        }
-        if i < n {
-            o.len -= 16 - (n - i)
-            o.put_block(std.simd.u8x16.load(s, n - 16), 16)
-        }
-        return
-    }
-    if n >= 8 {
-        o.put_word(std.bytes.load_u64_le(s, 0), 8)
-        o.len -= 16 - n
-        o.put_word(std.bytes.load_u64_le(s, n - 8), 8)
-        return
-    }
-    if n >= 4 {
-        o.put_word(std.bytes.load_u32_le(s, 0).to_u64(), 4)
-        o.len -= 8 - n
-        o.put_word(std.bytes.load_u32_le(s, n - 4).to_u64(), 4)
-        return
-    }
-    for b in s { o.put(b) }
+    o.reserve(n)
+    let dst = o.room.slice_mut(o.len, o.len + n)
+    let _ = std.slice.copy_bytes(mut dst, s)
+    o.len += n
 }
 
-@inline(never)
-pub fn Out.puts(mut o: Out, s: str) { for b in std.bytes.of_str(s) { o.put(b) } }
+@inline
+pub fn Out.puts(mut o: Out, s: str) { o.put_bytes(s) }
 
 @inline(never)
 pub fn Out.put_run(mut o: Out, b: u8, n: u64) { for _ in 0..n { o.put(b) } }
@@ -201,20 +195,9 @@ pub fn Out.put_word(mut o: Out, word: u64, n: u64) {
 @inline
 pub fn Out.put2(mut o: Out, a: u8, b: u8) { o.put_word(a.to_u64() | (b.to_u64() << 8), 2) }
 
-/// Append `data[from..to]`. Unlike `put_bytes` this may read, but not keep, what follows `to`.
+/// Append `data[from..to]`.
 @inline
-@overflow(wrap)
-pub fn Out.put_range(mut o: Out, data: [u8], from: u64, to: u64) {
-    let i = from
-    while i < to && i + 16 <= data.len() {
-        o.put_block(std.simd.u8x16.load(data, i), std.num.min(to - i, 16))
-        i += 16
-    }
-    while i < to {
-        o.put(data[i])
-        i += 1
-    }
-}
+pub fn Out.put_range(mut o: Out, data: [u8], from: u64, to: u64) { o.put_bytes(data[from..to]) }
 
 /// All bytes written, and the spare room after them.
 @inline

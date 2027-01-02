@@ -172,6 +172,23 @@ test "minimal keeps main and drops chrome" {
     min("<div role=navigation>n</div><div aria-hidden=true>h</div><div style=\"display: none\">d</div>x", "x\n")
 }
 
+test "minimal keeps a form that holds the page" {
+    min("<body><form id=Form><a href=#c>skip</a><nav>n</nav><h2>T</h2><p>body</p><form>q <input name=q></form><footer>f</footer></form>", "## T\n\nbody\n")
+    min("<form><div><main><h1>T</h1><p>body</p></main></div></form><p>after</p>", "# T\n\nbody\n")
+    min("<form><input type=hidden name=\"__VIEWSTATE\" value=x><p>old page</p></form>", "old page\n")
+    min("<form><h1>T</h1><p>body</p></form>", "# T\n\nbody\n")
+    // One to fill in is still dropped, and so is what only looks like a page in a script or a comment.
+    min("a<form><label>Mail <input name=mail></label><p>No spam</p></form><p>b</p>", "a\n\nb\n")
+    min("a<form><script>'<main>'</script><!-- <h1> --><p>x</p></form><p>b</p>", "a\n\nb\n")
+    min("a<form role=search><h1>Find</h1></form><p>b</p>", "a\n\nb\n")
+    min("a<nav><form><h1>x</h1></form></nav><p>b</p>", "a\n\nb\n")
+}
+
+test "shadow trees in the HTML are read" {
+    md("<x-a><template shadowrootmode=open><style>p{}</style><p>in</p><slot></slot></template><b>light</b></x-a>", "in\n\n**light**\n")
+    md("a<template><p>not shown</p></template>", "a\n")
+}
+
 test "minimal spends fewer tokens" {
     min("<a href=\"#top\">f</a> <a href=\"/x?utm_source=a&id=1&fbclid=2\" title=t>l</a>", "f [l](/x?id=1)\n")
     min("x<sup>2</sup> 10<sup>-5</sup> 1<sup>st</sup>", "x^2 10^-5 1st\n")
@@ -198,4 +215,14 @@ test "frontmatter is valid YAML in a fixed order" {
         "---\ntitle: \"A \\\"b\\\" & c: d\"\ndescription: \"D\"\ncanonical: \"https://e/x\"\n\"og:type\": \"article\"\n---\n\nx\n")
     both("<svg><title>icon</title></svg><meta property=og:title content=T><p>x", o, "---\ntitle: \"T\"\n---\n\nx\n")
     both("<p>x", o, "x\n")
+}
+
+test "only `<!--` starts a comment that needs `-->`" {
+    md("a</-- some text>b</-- c>d", "abd\n")
+    md("a<?-- some text>b<?-- c>d", "abd\n")
+    md("a<!-- some > text -->b", "ab\n")
+}
+
+test "a description cannot break out of its image" {
+    md("<img src=i alt=\"a\\\"> <img src=i alt='`b'> ` c", "![a\\\\](i) ![\\`b](i) \\` c\n")
 }

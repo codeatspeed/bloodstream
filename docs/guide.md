@@ -35,9 +35,21 @@ curl -s https://example.com | bloodstream --minimal
 It reads an address, a file or stdin and writes GitHub Flavored Markdown. Files and stdin are read as UTF-8.
 
 Addresses need the npm package, because the native program does not load pages. Relative links become
-absolute by themselves. `--header 'cookie: a=b'` sends a header, for pages behind a login. `--playwright`
-loads the page in a browser, for pages that build themselves with scripts, and `--wait-for '.article'` waits
-until something is there. That needs `npm install playwright`.
+absolute by themselves. `--header 'cookie: a=b'` sends a header, for pages behind a login. Plain text and
+Markdown, such as a README on `raw.githubusercontent.com`, come out as they are.
+
+`--playwright` loads the page in a browser, for pages that build themselves with scripts, and
+`--wait-for '.article'` waits until something is there. That needs `npm install playwright`. Where it is
+installed, pages with almost no text and pages that answer with HTTP 403 are tried in a browser without being
+asked, and `--no-playwright` turns that off. The browser
+
+- says that it is `bloodstream-crawl`, which some sites let in that refuse a headless Chrome without a name,
+- reads what is in web components (open shadow trees) and in frames that are large enough to read,
+- makes its window as tall as the page, up to 10,000 pixels, for parts that load when they are scrolled to,
+- takes what is there if something on the page never finishes loading.
+
+It does not solve puzzles or pretend to be a person. If a site refuses it too, save the page from your own
+browser and convert the file.
 
 `--origin https://example.com/docs/` makes relative links absolute. `--frontmatter` starts the
 output with YAML from the title, the meta tags and the canonical link. `--json` gives the metadata and
@@ -48,7 +60,7 @@ the Markdown as one JSON object.
 `--minimal` is for text that goes to a language model. It
 
 - keeps `<main>` when the page has one,
-- drops navigation, footers, forms, buttons and hidden elements,
+- drops navigation, footers, forms, buttons and hidden elements, but not a form that goes around the whole page,
 - removes link titles, `#fragment` links and tracking parameters such as `utm_source`,
 - writes compact tables.
 
@@ -267,7 +279,8 @@ What it loads:
 
 If [Playwright](https://playwright.dev/) is installed in the current directory, pages that have almost no text are
 loaded again in a browser, and the others are not. Where that never helps, it stops trying. Without Playwright, it
-says how many pages may need it.
+says how many pages may need it. A page that answers with HTTP 403 is left alone, because that may mean that the site
+does not want to be crawled; `--playwright` loads those in a browser as well.
 
 Pages that are there twice are left out: those with the same text under addresses that differ only in `?…`, a slash
 at the end or `index.html`, and those that name another page as the original (`rel=canonical`), if the text or the
@@ -300,7 +313,8 @@ const { pages, single, errors, complete, left, cache } = await crawlSite('https:
 })
 for (const { url, title, markdown, tokens } of pages) console.log(url, title, tokens)
 
-const { html } = await fetchPage('https://example.com/', { headers: { cookie: 'a=b' } })
+// `markdown` is only there if the address leads to plain text or Markdown. Then `html` is empty.
+const { html, markdown } = await fetchPage('https://example.com/', { headers: { cookie: 'a=b' } })
 ```
 
 Nothing is written to disk, and a browser is only used with `playwright: true` or `'auto'`. Give the `cache` of one result to the next crawl to load only what changed.

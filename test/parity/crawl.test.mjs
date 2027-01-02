@@ -31,6 +31,28 @@ async function serve(pages) {
 }
 const urls = ({ pages }) => pages.map(p => new URL(p.url).pathname + new URL(p.url).search)
 
+test('an update knows a page again that another address led to', async () => {
+  const before = '<a href=/r>r</a><a href=/d>d</a>', after = '<a href=/d>d</a><a href=/r>r</a>'
+  const site = await serve({ '/': before, '/r': [302, '', { location: '/d' }], '/d': 'text' })
+  let cache
+  const update = async () => {
+    const result = await crawlSite(site.base, { concurrency: 1, cache })
+    cache = result.cache
+    return [result.pages.map(p => `${new URL(p.url).pathname} ${p.change}`), result.gone]
+  }
+  await update()
+  site.pages['/'] = after
+  assert.deepEqual(await update(), [['/ changed', '/d unchanged'], []])
+  site.pages['/'] = before
+  assert.deepEqual(await update(), [['/ changed', '/d unchanged'], []])
+  Object.assign(site.pages, { '/': after, '/d': [500, ''] })
+  assert.deepEqual(await update(), [['/ changed', '/d unchanged'], []], 'out of reach for now')
+  site.pages['/d'] = 'other'
+  assert.deepEqual(await update(), [['/ unchanged', '/d changed'], []])
+  site.pages['/'] = 'none'
+  assert.deepEqual(await update(), [['/ changed'], [`${site.base}/d`]])
+})
+
 test('follows links of the same site, breadth first', async () => {
   const other = await serve({ '/': 'other' })
   const { base, log } = await serve({

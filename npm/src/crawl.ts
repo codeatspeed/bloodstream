@@ -9,7 +9,7 @@ import { client, type Failures, type Get, MAX_PAGE, readBody, reasonOf, siteOf, 
 export { parseRobots } from './discover.js'
 export type { MapEntry } from './sitemap.js'
 export { fetchPage, PLAYWRIGHT_HINT } from './web.js'
-export type { FetchedPage, WebOptions } from './web.js'
+export type { FetchedPage, PageOptions, WebOptions } from './web.js'
 
 export interface Progress {
   /** What it is doing: reading robots.txt and sitemaps, asking Common Crawl, loading pages or images, or putting the result together. */
@@ -359,6 +359,9 @@ interface Loading {
   resolve(address: string): string | undefined
 }
 
+/** An address to load. `links`: what the page links to, which is only kept where `depth` counts. */
+interface Item { url: URL; clicks: number; guess?: boolean; links?: string[] }
+
 /**
  * Load `seeds`, and with `follow` also what they link to. `everywhere` also follows links of pages that `include` and
  * `exclude` leave out, to find some that they do not.
@@ -366,18 +369,31 @@ interface Loading {
 async function loadPages(site: Site, seeds: Seed[], follow: boolean, everywhere: boolean, store: CrawlStore, options: CrawlOptions): Promise<Loading> {
   const { maxPages = 50, maxTokens = Infinity, depth = Infinity, timeout, signal, minimal, links, drop, keep } = options
   const { get, matches, own } = site, main = await site.host(site.home.origin)
-  const queue: { url: URL; clicks: number; guess?: boolean }[] = [], seen = new Set<string>(), beyond = new Set<string>()
+  const queue: Item[] = [], seen = new Map<string, Item>(), beyond = new Set<string>()
+  /** A shorter way to a page, which also makes it shorter to those behind it. */
+  const nearer = (item: Item, clicks: number) => {
+    if (clicks >= item.clicks) return
+    item.clicks = clicks
+    for (const link of item.links ?? []) add(link, clicks + 1)
+  }
+  const addLinks = (item: Item, links: string[]) => {
+    if (depth !== Infinity) item.links = links
+    for (const link of links) add(link, item.clicks + 1)
+  }
   const add = (address: string, clicks: number, guess?: boolean) => {
     const url = own(address)
-    if (!url || seen.has(url.href) || NOT_A_PAGE.test(url.pathname) || (url.origin === site.home.origin && !main.robots.allows(url))) return
+    const there = url && seen.get(url.href)
+    if (there) return nearer(there, clicks)
+    if (!url || NOT_A_PAGE.test(url.pathname) || (url.origin === site.home.origin && !main.robots.allows(url))) return
     if (!matches(url) && !everywhere && queue.length) return
     if (clicks > depth) {
       if (matches(url)) beyond.add(url.href)
       return
     }
     beyond.delete(url.href)
-    seen.add(url.href)
-    queue.push({ url, clicks, guess })
+    const item: Item = { url, clicks, guess }
+    seen.set(url.href, item)
+    queue.push(item)
   }
   for (const { address, guess } of seeds) add(address, 0, guess)
 
@@ -421,17 +437,49 @@ async function loadPages(site: Site, seeds: Seed[], follow: boolean, everywhere:
     for (const copy of copies.get(url) ?? []) if (there(copy) && copy !== index && same(copy, index)) merge(copy, index)
   }
 
+  /** Whether `item` is the first to lead to the page `at`, after redirects. */
+  const arrives = (item: Item, at: string): boolean => {
+    const there = seen.get(at)
+    aliases.set(item.url.href, at)
+    if (done.has(at)) {
+      if (there) {
+        seen.set(item.url.href, there)
+        nearer(there, item.clicks)
+      }
+      return false
+    }
+    done.add(at)
+    seen.set(at, item)
+    if (there) nearer(item, there.clicks)
+    return true
+  }
+
+  /** The page that the crawl before this one has for an address. It may have come to it by a redirect, as whichever address answers first is the one that counts. */
+  let redirected: Promise<Map<string, string>> | undefined
+  const earlier = async (address: string): Promise<CachedPage | undefined> => {
+    const page = await store.earlier(address)
+    if (page) return page
+    redirected ??= (async () => {
+      const from = new Map<string, string>()
+      for (const other of store.earlierPages()) {
+        const { url, passed } = (await store.earlier(other))!
+        if (url !== other && !passed) from.set(url, other)
+      }
+      return from
+    })()
+    const from = (await redirected).get(address)
+    return from === undefined ? undefined : store.earlier(from)
+  }
+
   /** One page, from the store or the site. Nothing if it leads to one that is there already. */
-  const read = async (url: URL, menu: boolean): Promise<{ at: URL; page: CachedPage; change?: Found['change'] } | undefined> => {
-    const again = await store.saved(url.href)
+  const read = async (item: Item, menu: boolean): Promise<{ at: URL; page: CachedPage; change?: Found['change'] } | undefined> => {
+    const { url } = item, again = await store.saved(url.href)
     if (again && (!follow || again.links)) {
       const at = new URL(again.url)
-      aliases.set(url.href, at.href)
-      if (done.has(at.href)) return
-      done.add(at.href)
+      if (!arrives(item, at.href)) return
       return { at, page: again, change: again.change }
     }
-    const before = await store.earlier(url.href), usable = before && (!follow || before.links) ? before : undefined
+    const before = await earlier(url.href), usable = before && (!follow || before.links) ? before : undefined
     const wait = async () => {
       const host = await site.host(url.origin)
       if (!host.delay) return
@@ -443,16 +491,14 @@ async function loadPages(site: Site, seeds: Seed[], follow: boolean, everywhere:
     await wait()
     let loaded = await loader.load(url.href, usable)
     const at = loaded.unchanged ? new URL(usable!.url) : own(loaded.url)!
-    aliases.set(url.href, at.href)
     // Two addresses can redirect to the same page.
-    if (done.has(at.href)) return
-    done.add(at.href)
-    seen.add(at.href)
+    if (!arrives(item, at.href)) return
     if (!(await site.host(at.origin)).robots.allows(at)) throw new Error(`redirects to ${at.href}, which robots.txt does not allow`)
     if (loaded.unchanged) return { at, page: { ...usable!, change: undefined }, change: 'unchanged' }
     if (renderer) loaded = await renderer.complete(loaded, menu && follow && !linksIn(loaded.html, at).some(link => link !== at.href && here(link)))
     const { html, etag, modified } = loaded
     const { markdown, frontmatter, title, description, canonical, og } = convert(html, { minimal, links, exclude: drop, include: keep, origin: loaded.url })
+    const old = before?.url === at.href ? before : await earlier(at.href) ?? before
     let original
     try { original = canonical && own(new URL(canonical, loaded.url).href)?.href } catch { /* not an address */ }
     return {
@@ -462,7 +508,7 @@ async function loadPages(site: Site, seeds: Seed[], follow: boolean, everywhere:
         ...(original && original !== at.href && { canonical: original }),
         ...(follow && { links: [...new Set(linksIn(html, at).flatMap(link => own(link)?.href ?? []))] }),
       },
-      change: before ? (before.markdown === markdown && before.frontmatter === frontmatter ? 'unchanged' : 'changed') : 'new',
+      change: old ? (old.markdown === markdown && old.frontmatter === frontmatter ? 'unchanged' : 'changed') : 'new',
     }
   }
 
@@ -479,7 +525,7 @@ async function loadPages(site: Site, seeds: Seed[], follow: boolean, everywhere:
         await new Promise<void>(resume => waiting.push(resume))
         continue
       }
-      const index = next++, { url, clicks, guess } = queue[index], wanted = matches(url)
+      const index = next++, item = queue[index], { url, guess } = item, wanted = matches(url)
       // A page that is not wanted itself can still lead to some that are.
       if (!wanted && !follow) continue
       busy++
@@ -490,15 +536,15 @@ async function loadPages(site: Site, seeds: Seed[], follow: boolean, everywhere:
           for (const address of host.listed) add(address, 0)
         }
         if (!host.robots.allows(url)) continue
-        const loaded = await read(url, index === 0)
+        const loaded = await read(item, index === 0)
         silent = 0
         if (!loaded) continue
         const { at, page, change } = loaded, compared = options.cache || store.compares ? change : undefined
         // Where a page redirects to counts too.
         const kept = wanted && (at.href === url.href || matches(at))
         await store.save(url.href, kept ? { ...page, change: compared } : { ...page, markdown: '', frontmatter: '', etag: undefined, modified: undefined, passed: true })
-        for (const link of page.links ?? []) add(link, clicks + 1)
-        if (kept && !page.passed) keepPage(index, clicks, url.href, page, compared)
+        addLinks(item, page.links ?? [])
+        if (kept && !page.passed) keepPage(index, item.clicks, url.href, page, compared)
       } catch (error) {
         signal?.throwIfAborted()
         const reason = reasonOf(error, timeout), gone = /^HTTP 4(04|10)$/.test(reason)
@@ -509,13 +555,13 @@ async function loadPages(site: Site, seeds: Seed[], follow: boolean, everywhere:
         failed.set(index, { url: url.href, reason })
         options.onError?.(url.href, reason)
         // What is only out of reach for now stays as it was.
-        const before = await store.earlier(url.href)
+        const before = await earlier(url.href)
         if (before && !before.passed && wanted && !gone && !/^redirects/.test(reason) && !done.has(before.url)) {
           done.add(before.url)
           aliases.set(url.href, before.url)
-          for (const link of (follow && before.links) || []) add(link, clicks + 1)
+          addLinks(item, (follow && before.links) || [])
           await store.save(url.href, { ...before, change: 'unchanged' })
-          keepPage(index, clicks, url.href, before, 'unchanged')
+          keepPage(index, item.clicks, url.href, before, 'unchanged')
         }
       } finally {
         busy--
@@ -676,11 +722,12 @@ export async function crawlSite(start: string, options: CrawlOptions = {}): Prom
     options.onProgress?.({ phase: 'writing', done: i + 1, total: pages.length, url: page.url })
   }
 
-  const gone: string[] = [], there = new Set(found.map(page => page.from)), broken = new Set(errors.map(error => error.url))
+  const gone: string[] = [], there = new Set(found.map(page => page.from)), broken = new Set(errors.map(error => error.url)), urls = new Set(pages.map(page => page.url))
   for (const address of store.earlierPages()) {
     if (there.has(address)) continue
     const before = (await store.earlier(address))!
-    if (before.passed || resolve(address) !== address && pages.some(page => page.url === resolve(address))) continue
+    // Another address can have led to the same page this time.
+    if (before.passed || urls.has(before.url) || urls.has(resolve(address) ?? '')) continue
     // Pages that a limit kept from being asked for may still be there.
     if (!loading.limit || broken.has(address)) gone.push(address)
     else await store.save(address, before)

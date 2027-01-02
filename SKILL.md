@@ -47,10 +47,15 @@ It also reads a file or stdin.
   that site.
 - `--origin URL` makes relative links absolute. Only files and stdin need it.
 
-It does not run scripts by itself. A page with almost no text is loaded again in a browser if Playwright is
-installed in the current directory. If it is not, stderr says so: run `npm install playwright` and
+Plain text and Markdown come out as they are, so for a README on GitHub, read
+`https://raw.githubusercontent.com/OWNER/REPO/HEAD/README.md`.
+
+It does not run scripts by itself. A page with almost no text, or one that answers with HTTP 403, is loaded in a
+browser if Playwright is installed in the current directory. If it is not, stderr says so: run `npm install playwright` and
 `npx playwright install chromium`, and try again. `--playwright` always uses the browser, for pages where only a
-part is missing, and `--wait-for SELECTOR` waits for content that takes a while to appear.
+part is missing, such as text in web components, in frames or further down the page, and `--wait-for SELECTOR` waits
+for content that takes a while to appear. If it says HTTP 403 in a browser too, ask the user to save the page from
+their own browser, and convert the file.
 
 ## See what a site has
 

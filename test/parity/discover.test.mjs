@@ -178,12 +178,12 @@ test('a browser for the pages that need one', async () => {
     const newPage = async () => {
       let at
       return {
-        goto: async (url) => { at = url; appendFileSync('shown.txt', new URL(url).pathname + '\\n'); return { ok: () => true, status: () => 200 } },
+        goto: async (url) => { at = url; appendFileSync('shown.txt', new URL(url).pathname + '\\n'); return { ok: () => true, status: () => 200, headers: () => ({}) } },
         waitForLoadState: async () => {}, waitForSelector: async () => {}, waitForFunction: async () => {}, close: async () => {}, url: () => at,
         content: async () => '<p>' + 'made by a script '.repeat(9) + '</p><a href=/full>f</a><a href=/short>s</a><a href=/app>a</a>',
       }
     }
-    exports.chromium = { launch: async () => ({ newContext: async () => ({ newPage, route: async () => {} }), close: async () => {} }) }`)
+    exports.chromium = { launch: async () => ({ version: () => '150.0.0.0', newContext: async () => ({ newPage, route: async () => {} }), close: async () => {} }) }`)
   const shown = () => existsSync(join(dir, 'shown.txt')) ? readFileSync(join(dir, 'shown.txt'), 'utf8').trim().split('\n').sort() : []
   assert.equal((await run(...args, '--no-playwright')).stderr, '')
   assert.deepEqual(shown(), [])
@@ -194,6 +194,40 @@ test('a browser for the pages that need one', async () => {
   assert.match((await run(`${base}/app`)).stdout, /made by a script/)
   assert.equal((await run(`${base}/app`, '--no-playwright')).stdout, '')
   for (const args of [['crawl', base], [base]]) assert.equal((await run(...args, '--playwright', '--no-playwright')).status, 2)
+
+  // A browser that starts and cannot be used is closed again.
+  writeFileSync(join(module, 'index.js'), `
+    const { appendFileSync } = require('node:fs')
+    exports.chromium = { launch: async () => ({ version: () => '150.0.0.0', newContext: async () => { throw new Error('no context') }, close: async () => { appendFileSync('closed.txt', 'x') } }) }`)
+  assert.match((await run(`${base}/app`, '--playwright')).stderr, /no context/)
+  assert.equal(readFileSync(join(dir, 'closed.txt'), 'utf8'), 'x')
+})
+
+test('links are read as browsers read them', async () => {
+  const { base } = await serve({
+    '/': '<a title="a > b" href="/a">x</a><a title="see href=/no" href=/b>x</a><!--><a href=/c>x</a><!-- <a href=/no>x</a> --><a data-href=/no\nhref = \'/d\'>x</a><a href=/e rel="x nofollow">x</a><p title="<a href=/no>">x</p><textarea><a href=/no></textarea>',
+    ...Object.fromEntries(['/a', '/b', '/c', '/d', '/e', '/no'].map(path => [path, path])),
+  })
+  assert.deepEqual(paths(await crawlSite(base)), ['/', '/a', '/b', '/c', '/d'])
+})
+
+test('clicks are counted the short way, whichever page answers first', async () => {
+  const link = (...to) => to.map(path => `<a href=${path}>x</a>`).join('')
+  // /near is slow, so /shared is first found by the long way.
+  const { base, pages } = await serve({ '/': link('/far', '/near'), '/far': link('/further'), '/further': link('/shared'), '/shared': link('/behind') + 'shared', '/behind': 'behind' })
+  let found
+  const long = new Promise((done) => { found = done })
+  pages['/shared'] = () => { found(); return link('/behind') + 'shared' }
+  pages['/near'] = async () => { await long; return link('/shared') + 'near' }
+  assert.deepEqual(paths(await crawlSite(base, { depth: 3, concurrency: 2 })).sort(), ['/', '/behind', '/far', '/further', '/near', '/shared'])
+})
+
+test('robots.txt with many stars does not hold up the crawl', { timeout: 30_000 }, async () => {
+  const rules = `User-agent: *\nDisallow: /${'*a'.repeat(12)}b\nDisallow: /*/no*x$\n${`Disallow: a${' '.repeat(4000)}b\n`.repeat(300)}`, long = `/${'a'.repeat(1000)}`
+  const { base } = await serve({ '/robots.txt': [200, rules, { 'content-type': 'text/plain' }], '/': `<a href=${long}>x</a><a href=/d/no/x>x</a><a href=/d/no/xy>x</a>`, [long]: 'long', '/d/no/x': 'no', '/d/no/xy': 'yes' })
+  const start = performance.now()
+  assert.deepEqual(paths(await crawlSite(base)), ['/', long, '/d/no/xy'])
+  assert.ok(performance.now() - start < 5000)
 })
 
 test('an interrupted crawl goes on', async () => {

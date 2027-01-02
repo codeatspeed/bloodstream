@@ -168,11 +168,11 @@ priv fn push_path(mut out: std.bytes.Bytes, path: [u8], floor: u64) {
         }
         let end = bloodstream.engine.seek(path, i, path.len(), '/')
         let seg = path[i..end]
-        if seg.eq("..") {
+        if bloodstream.engine.eq_bytes(seg, "..") {
             let at = out.len() - 1
             while at > floor && out.byte(at - 1) != '/' { at -= 1 }
             out.truncate(std.num.max(at, floor + 1))
-        } else if !seg.eq(".") {
+        } else if !bloodstream.engine.eq_bytes(seg, ".") {
             bloodstream.engine.put_bytes(mut out, seg)
         }
         i = end
@@ -183,7 +183,7 @@ priv fn push_path(mut out: std.bytes.Bytes, path: [u8], floor: u64) {
 const TRACKING: str = "fbclid gclid gclsrc dclid gbraid wbraid msclkid mc_cid mc_eid igshid yclid twclid ttclid _ga _gl _hsenc _hsmi ref_src vero_id"
 
 priv fn is_tracking(key: [u8]) -> bool {
-    if key.len() >= 4 && (key[..4].eq("utm_") || key[..4].eq("mtm_") || key[..4].eq("wmf_")) { return true }
+    if key.len() >= 4 && (bloodstream.engine.eq_bytes(key[..4], "utm_") || bloodstream.engine.eq_bytes(key[..4], "mtm_") || bloodstream.engine.eq_bytes(key[..4], "wmf_")) { return true }
     has_token(TRACKING, key)
 }
 

@@ -57,18 +57,17 @@ priv fn decode_numeric(data: [u8], amp: u64, end: u64) -> Entity {
     Entity { cp: if bad { 0xFFFD } else { windows_1252(v) }, next }
 }
 
+const WIN1252: [u16; 32] = [
+    0x20AC, 129, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
+    0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 141, 0x017D, 143,
+    144, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+    0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 157, 0x017E, 0x0178
+]
+
 /// Numeric references 128..159 name Windows-1252 characters in the HTML standard.
 priv fn windows_1252(v: u32) -> u32 {
     if v < 128 || v > 159 { return v }
-    match v {
-        128 => 0x20AC, 130 => 0x201A, 131 => 0x192, 132 => 0x201E, 133 => 0x2026
-        134 => 0x2020, 135 => 0x2021, 136 => 0x2C6, 137 => 0x2030, 138 => 0x160
-        139 => 0x2039, 140 => 0x152, 142 => 0x17D, 145 => 0x2018, 146 => 0x2019
-        147 => 0x201C, 148 => 0x201D, 149 => 0x2022, 150 => 0x2013, 151 => 0x2014
-        152 => 0x2DC, 153 => 0x2122, 154 => 0x161, 155 => 0x203A, 156 => 0x153
-        158 => 0x17E, 159 => 0x178
-        _ => v
-    }
+    WIN1252[(v - 128).to_u64()].to_u32()
 }
 
 /// Code point of a named reference, or 0. `ENT_BLOB` is grouped by first letter.
@@ -77,16 +76,17 @@ priv fn named(name: [u8]) -> u32 {
     let n = name.len()
     if n == 0 || name[0] < 'A' || name[0] > 'z' { return 0 }
     let slot = (name[0] - 'A').to_u64()
+    let tail = name[1..]
     let blob: [u8] = ENT_BLOB
     let at = ENT_AT[slot].to_u64()
     let stop = ENT_AT[slot + 1].to_u64()
     while at < stop {
         let len = blob[at].to_u64()
-        if len == n && blob[at + 1..at + 1 + len].eq(name) {
+        if len == n - 1 && eq_bytes(blob[at + 1..at + 1 + len], tail) {
             let p = at + 1 + len
-            return (blob[p].to_u32() << 16) | (blob[p + 1].to_u32() << 8) | blob[p + 2].to_u32()
+            return (blob[p].to_u32() << 8) | blob[p + 1].to_u32()
         }
-        at += len + 4
+        at += len + 3
     }
     0
 }
